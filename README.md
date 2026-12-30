@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/banner.jpg" alt="Tempo 原生 macOS 菜单栏时间流记录器" width="100%">
+  <img src="docs/banner.jpg" alt="Takt 原生 macOS 菜单栏时间流记录器" width="100%">
 </p>
 
-<h1 align="center">Tempo</h1>
+<h1 align="center">Takt</h1>
 
 <p align="center">
   一个为 macOS 打造的极简原生菜单栏时间流记录器。<br>
@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/icon.png" alt="Tempo 图标" width="96">
+  <img src="docs/icon.png" alt="Takt 图标" width="96">
 </p>
 
 ## 灵感来源
@@ -21,7 +21,7 @@
 
 **柳比歇夫时间记录法**治“乱”靠的是两件事：**同一时刻只锚定一件事（单线程）** + **把隐形时间显影成账本**。过去大家坚持不下来，主要是手工看表、算分钟、月底统计太反人类。现在前端只负责零阻力把真实时间流记下来，复盘交给 AI 做冷酷审计就够了。
 
-**Tempo**（意为“节拍、节奏”）就是为此写的一个原生小工具：纯 **Swift / SwiftUI / AppKit** 编写，零第三方依赖，通用二进制（Apple Silicon + Intel），安装包仅约 **1.9 MB**，不联网、不锁死数据。
+**Takt**（德语“节拍”，也呼应精益管理中的 *Takt Time* 与日常的 *Task Time*）就是为此写的一个原生小工具：纯 **Swift / SwiftUI / AppKit** 编写，零第三方依赖，通用二进制（Apple Silicon + Intel），安装包仅约 **1.9 MB**，不联网、不锁死数据。
 
 ## 特点
 
@@ -36,7 +36,7 @@
   - **离开自动补录**：键鼠空闲超过设定时间（默认 5 分钟），回来后在面板顶部轻提示归类；
   - **空档与手动补录**：停表空档超过 5 分钟自动提示一键补记，也支持随时点 `+ 补录` 手动补录任意时段。
 - **零权限前台应用足迹**：仅通过系统公开 `NSWorkspace` API 统计前台 App 名称，不读取窗口标题或网页 URL；每条任务行尾自动附前 3 个主要 App（过滤瞬切），当天文末自动汇总全天应用时长，内存开销几乎为零。
-- **纯文本按天落盘**：默认保存在 `~/Documents/Tempo/YYYY-MM-DD.md`（设置中可随时更换文件夹），人类可读、可编辑，直接拖给 AI 就能出精准复盘：
+- **纯文本按天落盘**：默认保存在 `~/Documents/Takt/YYYY-MM-DD.md`（设置中可随时更换文件夹），人类可读、可编辑，直接拖给 AI 就能出精准复盘：
 
 ```markdown
 # 2026-12-30
@@ -56,7 +56,7 @@
 
 适用于 Apple Silicon 与 Intel 芯片、macOS 13 及以上的 Mac。
 
-**直接下载**：到 [Releases](https://github.com/LiangSam/tempo/releases/latest) 下载最新的 `Tempo.dmg`（或 `Tempo.zip`），打开后把 `Tempo.app` 拖进「应用程序」即可。
+**直接下载**：到 [Releases](https://github.com/LiangSam/takt/releases/latest) 下载最新的 `Takt.dmg`（或 `Takt.zip`），打开后把 `Takt.app` 拖进「应用程序」即可。
 
 **首次打开提示**：由于没有 Apple 开发者公证，第一次打开时 macOS 可能会提示「无法验证开发者」或「无法打开」。可以通过以下任一方式放行：
 
@@ -64,18 +64,18 @@
 2. 或者直接在终端执行以下命令移除隔离属性：
 
 ```bash
-xattr -cr /Applications/Tempo.app
+xattr -cr /Applications/Takt.app
 ```
 
 **从源码构建**（仅需 Xcode Command Line Tools，无任何第三方依赖）：
 
 ```bash
-git clone https://github.com/LiangSam/tempo.git
-cd tempo
+git clone https://github.com/LiangSam/takt.git
+cd takt
 chmod +x build.sh
 ./build.sh
-cp -R build/Tempo.app /Applications/
-open /Applications/Tempo.app
+cp -R build/Takt.app /Applications/
+open /Applications/Takt.app
 ```
 
 ## 快捷键与操作

@@ -85,7 +85,7 @@ final class HotkeyManager {
         unregister()
         guard preset != .disabled else { return }
 
-        let hotKeyID = EventHotKeyID(signature: OSType(0x544D504F), id: 1) // "TMPO"
+        let hotKeyID = EventHotKeyID(signature: OSType(0x54414B54), id: 1) // "TAKT"
         RegisterEventHotKey(
             preset.keyCode,
             preset.modifiers,

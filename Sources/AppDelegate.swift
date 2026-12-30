@@ -174,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             lastStatusSignature = signature
 
             button.attributedTitle = NSAttributedString(string: "")
-            let img = NSImage(systemSymbolName: "timer", accessibilityDescription: "Tempo")
+            let img = NSImage(systemSymbolName: "timer", accessibilityDescription: "Takt")
             img?.isTemplate = true
             button.image = img
         }

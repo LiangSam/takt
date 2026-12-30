@@ -39,7 +39,7 @@ struct PopoverView: View {
 
     private var headerBar: some View {
         HStack(spacing: 6) {
-            Text("Tempo")
+            Text("Takt")
                 .font(.headline)
             Text(DateFormatting.dayString(for: store.now))
                 .font(.caption.monospacedDigit())
@@ -694,11 +694,11 @@ struct PopoverView: View {
             Divider()
 
             HStack {
-                Text("Tempo 1.0")
+                Text("Takt 1.0")
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button(l10n.quitTempo) { onQuit() }
+                Button(l10n.quitApp) { onQuit() }
                     .controlSize(.small)
             }
         }

@@ -50,16 +50,16 @@ final class TimeTrackerStore: ObservableObject {
     private var dailyAppsDirty: Bool = false
 
     private enum Keys {
-        static let logDirectoryPath = "tempo.logDirectoryPath"
-        static let idleThresholdMinutes = "tempo.idleThresholdMinutes"
-        static let hotkeyPreset = "tempo.hotkeyPreset"
-        static let trackAppUsage = "tempo.trackAppUsage"
-        static let appLanguage = "tempo.appLanguage"
+        static let logDirectoryPath = "takt.logDirectoryPath"
+        static let idleThresholdMinutes = "takt.idleThresholdMinutes"
+        static let hotkeyPreset = "takt.hotkeyPreset"
+        static let trackAppUsage = "takt.trackAppUsage"
+        static let appLanguage = "takt.appLanguage"
     }
 
     init() {
         let defaultDir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Documents/Tempo", isDirectory: true).path
+            .appendingPathComponent("Documents/Takt", isDirectory: true).path
         self.logDirectoryPath = UserDefaults.standard.string(forKey: Keys.logDirectoryPath) ?? defaultDir
 
         let savedIdle = UserDefaults.standard.integer(forKey: Keys.idleThresholdMinutes)
@@ -113,7 +113,7 @@ final class TimeTrackerStore: ObservableObject {
         if trackAppUsage && idleSeconds < 60 {
             if let appName = NSWorkspace.shared.frontmostApplication?.localizedName,
                !appName.isEmpty,
-               appName != "Tempo" {
+               appName != "Takt" {
                 dailyAppSeconds[appName, default: 0] += 1
                 dailyAppsDirty = true
                 if activeSession != nil {
