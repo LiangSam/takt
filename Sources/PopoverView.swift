@@ -51,6 +51,8 @@ struct PopoverView: View {
                 store.openLogDirectoryInFinder()
             } label: {
                 Image(systemName: "folder")
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
@@ -60,6 +62,8 @@ struct PopoverView: View {
                 showSettings.toggle()
             } label: {
                 Image(systemName: showSettings ? "chevron.left" : "gearshape")
+                    .frame(width: 22, height: 22)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .foregroundStyle(showSettings ? .primary : .secondary)
