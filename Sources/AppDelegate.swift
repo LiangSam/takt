@@ -132,10 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let session = store.activeSession {
             let elapsed = DurationFormat.short(session.elapsedSeconds(at: store.now))
-            let truncatedTitle = truncate(session.title, maxChars: 11)
+            let truncatedTitle = truncate(session.title, maxChars: 12)
             let hasIdle = store.pendingIdlePrompt != nil
-            let catLabel = session.category.shortName(isEn: store.isEnglish)
-            let signature = "active|\(catLabel)|\(truncatedTitle)|\(elapsed)|\(hasIdle)"
+            let signature = "active|\(session.category.rawValue)|\(truncatedTitle)|\(elapsed)|\(hasIdle)"
             guard signature != lastStatusSignature else { return }
             lastStatusSignature = signature
 
@@ -161,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ))
 
             attr.append(NSAttributedString(
-                string: "[\(catLabel)] \(truncatedTitle) · \(elapsed)",
+                string: "\(truncatedTitle) · \(elapsed)",
                 attributes: [
                     .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular)
                 ]

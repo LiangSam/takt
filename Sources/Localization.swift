@@ -99,6 +99,8 @@ struct L10n {
             : "仅统计 App 名称，不读取窗口标题或网页；任务行尾附前 3 个 App，文末自动汇总全天应用时长。"
     }
     var languageLabel: String { isEn ? "Language" : "语言" }
+    var customCategoriesTitle: String { isEn ? "Categories" : "自定义分类名称" }
+    var resetDefaults: String { isEn ? "Reset" : "恢复默认" }
     var quitApp: String { isEn ? "Quit Takt" : "退出 Takt" }
     var chooseFolderPrompt: String { isEn ? "Choose Log Folder" : "选择日志文件夹" }
 

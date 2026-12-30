@@ -32,9 +32,44 @@ final class TimeTrackerStore: ObservableObject {
             onStatusDisplayChanged?()
         }
     }
+    @Published var customCategoryNames: [String: String] {
+        didSet {
+            UserDefaults.standard.set(customCategoryNames, forKey: Keys.customCategoryNames)
+            onStatusDisplayChanged?()
+        }
+    }
 
     var isEnglish: Bool { appLanguage.isEnglish }
     var l10n: L10n { L10n(isEn: isEnglish) }
+
+    func categoryShortName(_ cat: TaskCategory) -> String {
+        if let custom = customCategoryNames[cat.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        return cat.shortName(isEn: isEnglish)
+    }
+
+    func categoryDisplayName(_ cat: TaskCategory) -> String {
+        if let custom = customCategoryNames[cat.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        return cat.displayName(isEn: isEnglish)
+    }
+
+    func setCustomCategoryName(_ name: String, for cat: TaskCategory) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            customCategoryNames.removeValue(forKey: cat.rawValue)
+        } else {
+            customCategoryNames[cat.rawValue] = trimmed
+        }
+    }
+
+    func resetCustomCategoryNames() {
+        customCategoryNames = [:]
+    }
 
     var onHotkeyPresetChanged: ((HotkeyPreset) -> Void)?
     var onStatusDisplayChanged: (() -> Void)?
@@ -55,6 +90,7 @@ final class TimeTrackerStore: ObservableObject {
         static let hotkeyPreset = "takt.hotkeyPreset"
         static let trackAppUsage = "takt.trackAppUsage"
         static let appLanguage = "takt.appLanguage"
+        static let customCategoryNames = "takt.customCategoryNames"
     }
 
     init() {
@@ -76,6 +112,8 @@ final class TimeTrackerStore: ObservableObject {
 
         let savedLang = UserDefaults.standard.string(forKey: Keys.appLanguage) ?? AppLanguage.system.rawValue
         self.appLanguage = AppLanguage(rawValue: savedLang) ?? .system
+
+        self.customCategoryNames = UserDefaults.standard.dictionary(forKey: Keys.customCategoryNames) as? [String: String] ?? [:]
 
         ensureLogDirectoryExists()
         loadTodayEntries()
@@ -500,7 +538,7 @@ final class TimeTrackerStore: ObservableObject {
             dailyAppSeconds = [:]
             return
         }
-        let parsed = MarkdownLogCodec.parseFull(content: content, day: today)
+        let parsed = MarkdownLogCodec.parseFull(content: content, day: today, customNames: customCategoryNames)
         entries = parsed.entries
         dailyAppSeconds = parsed.appUsageSeconds
     }
@@ -513,7 +551,13 @@ final class TimeTrackerStore: ObservableObject {
     private func saveEntries(_ list: [TimeEntry], appUsageSeconds: [String: Int], forDayString dayStr: String) {
         ensureLogDirectoryExists()
         let day = DateFormatting.dayFormatter.date(from: dayStr) ?? Date()
-        let content = MarkdownLogCodec.serialize(day: day, entries: list, appUsageSeconds: appUsageSeconds, isEn: isEnglish)
+        let content = MarkdownLogCodec.serialize(
+            day: day,
+            entries: list,
+            appUsageSeconds: appUsageSeconds,
+            isEn: isEnglish,
+            customNames: customCategoryNames
+        )
         let url = fileURL(forDayString: dayStr)
         try? content.write(to: url, atomically: true, encoding: .utf8)
     }

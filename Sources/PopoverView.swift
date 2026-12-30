@@ -137,9 +137,9 @@ struct PopoverView: View {
             .foregroundStyle(.orange)
 
             HStack(spacing: 6) {
-                Button(TaskCategory.interrupt.shortName(isEn: isEn)) { store.resolveIdle(as: .interrupt) }
-                Button(TaskCategory.rest.shortName(isEn: isEn)) { store.resolveIdle(as: .rest) }
-                Button(TaskCategory.chores.shortName(isEn: isEn)) { store.resolveIdle(as: .chores) }
+                Button(store.categoryShortName(.interrupt)) { store.resolveIdle(as: .interrupt) }
+                Button(store.categoryShortName(.rest)) { store.resolveIdle(as: .rest) }
+                Button(store.categoryShortName(.chores)) { store.resolveIdle(as: .chores) }
                 Spacer()
                 Button {
                     store.resolveIdle(as: nil)
@@ -175,10 +175,10 @@ struct PopoverView: View {
             .foregroundStyle(.secondary)
 
             HStack(spacing: 5) {
-                Button(TaskCategory.interrupt.shortName(isEn: isEn)) { store.fillRecentGap(as: .interrupt) }
-                Button(TaskCategory.rest.shortName(isEn: isEn)) { store.fillRecentGap(as: .rest) }
-                Button(TaskCategory.chores.shortName(isEn: isEn)) { store.fillRecentGap(as: .chores) }
-                Button(TaskCategory.must.shortName(isEn: isEn)) { store.fillRecentGap(as: .must) }
+                Button(store.categoryShortName(.interrupt)) { store.fillRecentGap(as: .interrupt) }
+                Button(store.categoryShortName(.rest)) { store.fillRecentGap(as: .rest) }
+                Button(store.categoryShortName(.chores)) { store.fillRecentGap(as: .chores) }
+                Button(store.categoryShortName(.must)) { store.fillRecentGap(as: .must) }
                 Spacer()
                 Button {
                     store.ignoreRecentGap()
@@ -228,7 +228,7 @@ struct PopoverView: View {
                                 Circle()
                                     .fill(cat.color)
                                     .frame(width: 6, height: 6)
-                                Text("\(cat.shortName(isEn: isEn)) \(DurationFormat.minutes(mins))")
+                                Text("\(store.categoryShortName(cat)) \(DurationFormat.minutes(mins))")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.primary)
                             }
@@ -259,7 +259,7 @@ struct PopoverView: View {
                     Text(session.title)
                         .font(.system(.body, weight: .semibold))
                         .lineLimit(1)
-                    Text(session.category.displayName(isEn: isEn))
+                    Text(store.categoryDisplayName(session.category))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -291,7 +291,7 @@ struct PopoverView: View {
                     ForEach([5, 10, 15, 20, 30], id: \.self) { mins in
                         Menu(l10n.splitLastMinutes(mins)) {
                             ForEach([TaskCategory.interrupt, .rest, .chores, .want], id: \.self) { cat in
-                                Button(cat.displayName(isEn: isEn)) {
+                                Button(store.categoryDisplayName(cat)) {
                                     store.splitRecent(minutes: mins, into: cat, resumeOriginal: true)
                                 }
                             }
@@ -364,7 +364,7 @@ struct PopoverView: View {
 
             Picker("", selection: $selectedCategory) {
                 ForEach(TaskCategory.allCases) { cat in
-                    Text(cat.shortName(isEn: isEn)).tag(cat)
+                    Text(store.categoryShortName(cat)).tag(cat)
                 }
             }
             .pickerStyle(.segmented)
@@ -501,6 +501,7 @@ struct PopoverView: View {
                     entry: entry,
                     isEn: isEn,
                     l10n: l10n,
+                    categoryShortName: { store.categoryShortName($0) },
                     onUpdate: { store.updateEntry($0) },
                     onResume: {
                         store.startTask(title: entry.title, category: entry.category)
@@ -560,7 +561,7 @@ struct PopoverView: View {
 
                 Picker("", selection: $backfillCategory) {
                     ForEach(TaskCategory.allCases) { cat in
-                        Text(cat.shortName(isEn: isEn)).tag(cat)
+                        Text(store.categoryShortName(cat)).tag(cat)
                     }
                 }
                 .pickerStyle(.menu)
@@ -613,83 +614,122 @@ struct PopoverView: View {
     // MARK: - Settings View
 
     private var settingsView: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(l10n.logFolderTitle)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Text(store.logDirectoryPath)
-                    .font(.caption.monospaced())
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.primary)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(l10n.logFolderTitle)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(store.logDirectoryPath)
+                            .font(.caption.monospaced())
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .foregroundStyle(.primary)
 
-                HStack(spacing: 8) {
-                    Button(l10n.changeFolder) { store.chooseLogDirectory() }
-                    Button(l10n.revealInFinder) { store.openLogDirectoryInFinder() }
-                }
-                .controlSize(.small)
-            }
+                        HStack(spacing: 8) {
+                            Button(l10n.changeFolder) { store.chooseLogDirectory() }
+                            Button(l10n.revealInFinder) { store.openLogDirectoryInFinder() }
+                        }
+                        .controlSize(.small)
+                    }
 
-            Divider()
+                    Divider()
 
-            HStack {
-                Text(l10n.languageLabel)
-                    .font(.callout)
-                Spacer()
-                Picker("", selection: $store.appLanguage) {
-                    ForEach(AppLanguage.allCases) { lang in
-                        Text(lang.displayName(englishUI: isEn)).tag(lang)
+                    HStack {
+                        Text(l10n.languageLabel)
+                            .font(.callout)
+                        Spacer()
+                        Picker("", selection: $store.appLanguage) {
+                            ForEach(AppLanguage.allCases) { lang in
+                                Text(lang.displayName(englishUI: isEn)).tag(lang)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(width: 120)
+                    }
+
+                    HStack {
+                        Text(l10n.globalShortcut)
+                            .font(.callout)
+                        Spacer()
+                        Picker("", selection: $store.hotkeyPreset) {
+                            ForEach(HotkeyPreset.allCases) { preset in
+                                Text(preset.displayName(isEn: isEn)).tag(preset)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .labelsHidden()
+                        .frame(width: 120)
+                    }
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text(l10n.idleReminder)
+                                .font(.callout)
+                            Spacer()
+                            Picker("", selection: $store.idleThresholdMinutes) {
+                                Text(l10n.off).tag(0)
+                                Text(l10n.minutesOption(3)).tag(3)
+                                Text(l10n.minutesOption(5)).tag(5)
+                                Text(l10n.minutesOption(10)).tag(10)
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .frame(width: 120)
+                        }
+                        Text(l10n.idleReminderDesc)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Toggle(l10n.trackAppUsageTitle, isOn: $store.trackAppUsage)
+                            .font(.callout)
+                        Text(l10n.trackAppUsageDesc)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack {
+                            Text(l10n.customCategoriesTitle)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            if !store.customCategoryNames.isEmpty {
+                                Button(l10n.resetDefaults) {
+                                    store.resetCustomCategoryNames()
+                                }
+                                .buttonStyle(.borderless)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        ForEach(TaskCategory.allCases) { cat in
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(cat.color)
+                                    .frame(width: 8, height: 8)
+                                TextField(
+                                    cat.shortName(isEn: isEn),
+                                    text: Binding(
+                                        get: { store.customCategoryNames[cat.rawValue] ?? "" },
+                                        set: { store.setCustomCategoryName($0, for: cat) }
+                                    )
+                                )
+                                .textFieldStyle(.roundedBorder)
+                                .controlSize(.small)
+                            }
+                        }
                     }
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 120)
+                .padding(14)
             }
-
-            HStack {
-                Text(l10n.globalShortcut)
-                    .font(.callout)
-                Spacer()
-                Picker("", selection: $store.hotkeyPreset) {
-                    ForEach(HotkeyPreset.allCases) { preset in
-                        Text(preset.displayName(isEn: isEn)).tag(preset)
-                    }
-                }
-                .pickerStyle(.menu)
-                .labelsHidden()
-                .frame(width: 120)
-            }
-
-            VStack(alignment: .leading, spacing: 5) {
-                HStack {
-                    Text(l10n.idleReminder)
-                        .font(.callout)
-                    Spacer()
-                    Picker("", selection: $store.idleThresholdMinutes) {
-                        Text(l10n.off).tag(0)
-                        Text(l10n.minutesOption(3)).tag(3)
-                        Text(l10n.minutesOption(5)).tag(5)
-                        Text(l10n.minutesOption(10)).tag(10)
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                    .frame(width: 120)
-                }
-                Text(l10n.idleReminderDesc)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Toggle(l10n.trackAppUsageTitle, isOn: $store.trackAppUsage)
-                    .font(.callout)
-                Text(l10n.trackAppUsageDesc)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer(minLength: 0)
 
             Divider()
 
@@ -701,8 +741,9 @@ struct PopoverView: View {
                 Button(l10n.quitApp) { onQuit() }
                     .controlSize(.small)
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
-        .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
@@ -711,6 +752,7 @@ private struct EntryEditorView: View {
     let entry: TimeEntry
     let isEn: Bool
     let l10n: L10n
+    let categoryShortName: (TaskCategory) -> String
     let onUpdate: (TimeEntry) -> Void
     let onResume: () -> Void
     let onDelete: () -> Void
@@ -722,6 +764,7 @@ private struct EntryEditorView: View {
         entry: TimeEntry,
         isEn: Bool,
         l10n: L10n,
+        categoryShortName: @escaping (TaskCategory) -> String,
         onUpdate: @escaping (TimeEntry) -> Void,
         onResume: @escaping () -> Void,
         onDelete: @escaping () -> Void
@@ -729,6 +772,7 @@ private struct EntryEditorView: View {
         self.entry = entry
         self.isEn = isEn
         self.l10n = l10n
+        self.categoryShortName = categoryShortName
         self.onUpdate = onUpdate
         self.onResume = onResume
         self.onDelete = onDelete
@@ -774,7 +818,7 @@ private struct EntryEditorView: View {
                 }
             )) {
                 ForEach(TaskCategory.allCases) { cat in
-                    Text(cat.shortName(isEn: isEn)).tag(cat)
+                    Text(categoryShortName(cat)).tag(cat)
                 }
             }
             .pickerStyle(.segmented)

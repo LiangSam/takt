@@ -83,9 +83,19 @@ enum TaskCategory: String, CaseIterable, Codable, Identifiable {
         }
     }
 
-    static func from(raw: String) -> TaskCategory {
+    static func from(raw: String, customNames: [String: String] = [:]) -> TaskCategory {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
+        if let matchedCustom = TaskCategory.allCases.first(where: { cat in
+            if let custom = customNames[cat.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !custom.isEmpty,
+               custom.lowercased() == lower {
+                return true
+            }
+            return false
+        }) {
+            return matchedCustom
+        }
         if let exact = TaskCategory.allCases.first(where: {
             $0.rawValue == trimmed ||
             $0.shortLabel == trimmed ||
@@ -271,7 +281,13 @@ enum MarkdownLogCodec {
         var appUsageSeconds: [String: Int]
     }
 
-    static func serialize(day: Date, entries: [TimeEntry], appUsageSeconds: [String: Int] = [:], isEn: Bool = false) -> String {
+    static func serialize(
+        day: Date,
+        entries: [TimeEntry],
+        appUsageSeconds: [String: Int] = [:],
+        isEn: Bool = false,
+        customNames: [String: String] = [:]
+    ) -> String {
         let dayStr = DateFormatting.dayString(for: day)
         var lines: [String] = ["# \(dayStr)", ""]
         let sorted = entries.sorted { $0.start < $1.start }
@@ -293,9 +309,17 @@ enum MarkdownLogCodec {
                 .replacingOccurrences(of: "\n", with: " ")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
 
+            let catLabel: String = {
+                if let custom = customNames[entry.category.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !custom.isEmpty {
+                    return custom.replacingOccurrences(of: "|", with: "/")
+                }
+                return entry.category.displayName(isEn: isEn)
+            }()
+
             var parts: [String] = [
                 "- \(startStr)–\(endStr) (\(mins)m)",
-                entry.category.displayName(isEn: isEn),
+                catLabel,
                 safeTitle.isEmpty ? entry.category.defaultTitle(isEn: isEn) : safeTitle
             ]
             if let outcome = entry.outcome {
@@ -326,7 +350,7 @@ enum MarkdownLogCodec {
         return lines.joined(separator: "\n")
     }
 
-    static func parseFull(content: String, day: Date) -> ParsedDayLog {
+    static func parseFull(content: String, day: Date, customNames: [String: String] = [:]) -> ParsedDayLog {
         let calendar = Calendar.current
         let dayComponents = calendar.dateComponents([.year, .month, .day], from: day)
         var results: [TimeEntry] = []
@@ -379,7 +403,7 @@ enum MarkdownLogCodec {
                 endDate = startDate.addingTimeInterval(60)
             }
 
-            let category = TaskCategory.from(raw: parts[1])
+            let category = TaskCategory.from(raw: parts[1], customNames: customNames)
             let title = parts[2]
             var outcome: EntryOutcome? = nil
             var note = ""
