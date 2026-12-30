@@ -9,6 +9,13 @@ enum HotkeyPreset: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    func displayName(isEn: Bool) -> String {
+        if self == .disabled {
+            return isEn ? "Off" : "关闭"
+        }
+        return rawValue
+    }
+
     var keyCode: UInt32 {
         switch self {
         case .optionSpace, .controlOptionSpace:

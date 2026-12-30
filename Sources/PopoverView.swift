@@ -17,6 +17,9 @@ struct PopoverView: View {
     @State private var editingEntryId: UUID? = nil
     @State private var hoveredEntryId: UUID? = nil
 
+    private var isEn: Bool { store.isEnglish }
+    private var l10n: L10n { store.l10n }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
@@ -51,7 +54,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(.secondary)
-            .help("打开日志文件夹")
+            .help(l10n.openLogFolderHelp)
 
             Button {
                 showSettings.toggle()
@@ -60,7 +63,7 @@ struct PopoverView: View {
             }
             .buttonStyle(.borderless)
             .foregroundStyle(showSettings ? .primary : .secondary)
-            .help(showSettings ? "返回" : "设置")
+            .help(showSettings ? l10n.backHelp : l10n.settingsHelp)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
@@ -119,20 +122,30 @@ struct PopoverView: View {
     private func idlePromptBanner(_ prompt: PendingIdlePrompt) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Label(
-                "刚才离开 \(prompt.durationMinutes)m（\(DateFormatting.timeString(for: prompt.idleStart))–\(DateFormatting.timeString(for: prompt.idleEnd))）",
+                l10n.awayBanner(
+                    mins: prompt.durationMinutes,
+                    start: DateFormatting.timeString(for: prompt.idleStart),
+                    end: DateFormatting.timeString(for: prompt.idleEnd)
+                ),
                 systemImage: "clock.badge.questionmark"
             )
             .font(.caption.weight(.medium))
             .foregroundStyle(.orange)
 
             HStack(spacing: 6) {
-                Button("沟通") { store.resolveIdle(as: .interrupt) }
-                Button("摸鱼") { store.resolveIdle(as: .rest) }
-                Button("杂务") { store.resolveIdle(as: .chores) }
+                Button(TaskCategory.interrupt.shortName(isEn: isEn)) { store.resolveIdle(as: .interrupt) }
+                Button(TaskCategory.rest.shortName(isEn: isEn)) { store.resolveIdle(as: .rest) }
+                Button(TaskCategory.chores.shortName(isEn: isEn)) { store.resolveIdle(as: .chores) }
                 Spacer()
-                Button("忽略") { store.resolveIdle(as: nil) }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                Button {
+                    store.resolveIdle(as: nil)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(l10n.ignore)
             }
             .controlSize(.small)
             .buttonStyle(.bordered)
@@ -147,21 +160,31 @@ struct PopoverView: View {
     private func gapBackfillBanner(_ gap: (start: Date, end: Date, minutes: Int)) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             Label(
-                "刚才空了 \(gap.minutes)m（\(DateFormatting.timeString(for: gap.start))–\(DateFormatting.timeString(for: gap.end))），补记为：",
+                l10n.gapBanner(
+                    mins: gap.minutes,
+                    start: DateFormatting.timeString(for: gap.start),
+                    end: DateFormatting.timeString(for: gap.end)
+                ),
                 systemImage: "clock.arrow.circlepath"
             )
             .font(.caption.weight(.medium))
             .foregroundStyle(.secondary)
 
             HStack(spacing: 5) {
-                Button("沟通") { store.fillRecentGap(as: .interrupt) }
-                Button("摸鱼") { store.fillRecentGap(as: .rest) }
-                Button("杂务") { store.fillRecentGap(as: .chores) }
-                Button("必须") { store.fillRecentGap(as: .must) }
+                Button(TaskCategory.interrupt.shortName(isEn: isEn)) { store.fillRecentGap(as: .interrupt) }
+                Button(TaskCategory.rest.shortName(isEn: isEn)) { store.fillRecentGap(as: .rest) }
+                Button(TaskCategory.chores.shortName(isEn: isEn)) { store.fillRecentGap(as: .chores) }
+                Button(TaskCategory.must.shortName(isEn: isEn)) { store.fillRecentGap(as: .must) }
                 Spacer()
-                Button("忽略") { store.ignoreRecentGap() }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                Button {
+                    store.ignoreRecentGap()
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help(l10n.ignoreGapHelp)
             }
             .controlSize(.small)
             .buttonStyle(.bordered)
@@ -175,8 +198,8 @@ struct PopoverView: View {
 
     private var amPmSummarySection: some View {
         VStack(alignment: .leading, spacing: 5) {
-            periodRow(label: "上午", items: store.periodSummary(isMorning: true))
-            periodRow(label: "下午", items: store.periodSummary(isMorning: false))
+            periodRow(label: l10n.morning, items: store.periodSummary(isMorning: true))
+            periodRow(label: l10n.afternoon, items: store.periodSummary(isMorning: false))
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -190,7 +213,7 @@ struct PopoverView: View {
                 .frame(width: 28, alignment: .leading)
 
             if items.isEmpty {
-                Text("暂无记录")
+                Text(l10n.noRecords)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             } else {
@@ -201,7 +224,7 @@ struct PopoverView: View {
                                 Circle()
                                     .fill(cat.color)
                                     .frame(width: 6, height: 6)
-                                Text("\(cat.shortLabel) \(DurationFormat.minutes(mins))")
+                                Text("\(cat.shortName(isEn: isEn)) \(DurationFormat.minutes(mins))")
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.primary)
                             }
@@ -232,7 +255,7 @@ struct PopoverView: View {
                     Text(session.title)
                         .font(.system(.body, weight: .semibold))
                         .lineLimit(1)
-                    Text(session.category.rawValue)
+                    Text(session.category.displayName(isEn: isEn))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -244,13 +267,13 @@ struct PopoverView: View {
                     .foregroundStyle(.primary)
             }
 
-            TextField("备注（可选，如：看到同事微信 / 上厕所）", text: $closingNote)
+            TextField(l10n.notePlaceholder, text: $closingNote)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
 
             HStack(spacing: 6) {
                 ForEach(EntryOutcome.allCases) { outcome in
-                    Button(outcome.rawValue) {
+                    Button(outcome.displayName(isEn: isEn)) {
                         store.stopCurrent(outcome: outcome, note: closingNote)
                         closingNote = ""
                     }
@@ -262,16 +285,16 @@ struct PopoverView: View {
 
                 Menu {
                     ForEach([5, 10, 15, 20, 30], id: \.self) { mins in
-                        Menu("最近 \(mins) 分钟划给…") {
+                        Menu(l10n.splitLastMinutes(mins)) {
                             ForEach([TaskCategory.interrupt, .rest, .chores, .want], id: \.self) { cat in
-                                Button(cat.rawValue) {
+                                Button(cat.displayName(isEn: isEn)) {
                                     store.splitRecent(minutes: mins, into: cat, resumeOriginal: true)
                                 }
                             }
                         }
                     }
                     Divider()
-                    Button("直接停表（不打标签）") {
+                    Button(l10n.stopWithoutTag) {
                         store.stopCurrent(outcome: nil, note: closingNote)
                         closingNote = ""
                     }
@@ -282,7 +305,7 @@ struct PopoverView: View {
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .fixedSize()
-                .help("事后切分时间或直接停表")
+                .help(l10n.splitMenuHelp)
             }
         }
         .padding(.horizontal, 14)
@@ -297,17 +320,19 @@ struct PopoverView: View {
             Circle()
                 .fill(last.category.color)
                 .frame(width: 7, height: 7)
-            Text("继续：\(last.title)")
+            Text(last.title)
                 .font(.callout)
                 .lineLimit(1)
             Spacer()
             Button {
                 store.startTask(title: last.title, category: last.category)
             } label: {
-                Label("继续", systemImage: "play.fill")
+                Image(systemName: "play.fill")
+                    .font(.caption)
             }
             .buttonStyle(.bordered)
             .controlSize(.small)
+            .help(l10n.resumeHelp)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 9)
@@ -318,20 +343,24 @@ struct PopoverView: View {
     private var quickStartSection: some View {
         VStack(spacing: 8) {
             HStack(spacing: 8) {
-                TextField("此刻做什么？（回车开始）", text: $inputTitle)
+                TextField(l10n.startPlaceholder, text: $inputTitle)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { startFromInput() }
 
-                Button("开始") {
+                Button {
                     startFromInput()
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.caption)
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.regular)
+                .help(l10n.startHelp)
             }
 
-            Picker("分类", selection: $selectedCategory) {
+            Picker("", selection: $selectedCategory) {
                 ForEach(TaskCategory.allCases) { cat in
-                    Text(cat.shortLabel).tag(cat)
+                    Text(cat.shortName(isEn: isEn)).tag(cat)
                 }
             }
             .pickerStyle(.segmented)
@@ -357,11 +386,11 @@ struct PopoverView: View {
     private var todayLogSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("今日流水")
+                Text(l10n.todayLog)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 if !store.entries.isEmpty {
-                    Text("\(store.entries.count) 条")
+                    Text(l10n.entryCount(store.entries.count))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
@@ -372,11 +401,12 @@ struct PopoverView: View {
                     }
                     showBackfillForm.toggle()
                 } label: {
-                    Label(showBackfillForm ? "收起" : "补录", systemImage: showBackfillForm ? "chevron.up" : "plus")
-                        .font(.caption)
+                    Image(systemName: showBackfillForm ? "chevron.up" : "plus")
+                        .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(.secondary)
+                .help(showBackfillForm ? l10n.collapseBackfillHelp : l10n.addBackfillHelp)
             }
             .padding(.horizontal, 14)
             .padding(.top, 9)
@@ -388,7 +418,7 @@ struct PopoverView: View {
             }
 
             if store.entries.isEmpty {
-                Text("还没有记录，开始第一件事吧")
+                Text(l10n.emptyLogHint)
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity)
@@ -436,9 +466,9 @@ struct PopoverView: View {
                             }
                             .buttonStyle(.borderless)
                             .foregroundStyle(.secondary)
-                            .help("继续这项任务")
+                            .help(l10n.resumeHelp)
                         } else if let outcome = entry.outcome {
-                            Text(outcome.rawValue)
+                            Text(outcome.displayName(isEn: isEn))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -459,15 +489,27 @@ struct PopoverView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture {
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    editingEntryId = isEditing ? nil : entry.id
-                }
+                editingEntryId = isEditing ? nil : entry.id
             }
 
             if isEditing {
-                entryEditor(entry)
-                    .padding(.leading, 13)
-                    .padding(.top, 2)
+                EntryEditorView(
+                    entry: entry,
+                    isEn: isEn,
+                    l10n: l10n,
+                    onUpdate: { store.updateEntry($0) },
+                    onResume: {
+                        store.startTask(title: entry.title, category: entry.category)
+                        editingEntryId = nil
+                    },
+                    onDelete: {
+                        store.deleteEntry(entry)
+                        editingEntryId = nil
+                    }
+                )
+                .id(entry.id)
+                .padding(.leading, 13)
+                .padding(.top, 2)
             }
         }
         .padding(.horizontal, 14)
@@ -475,64 +517,6 @@ struct PopoverView: View {
         .background(isHovered || isEditing ? Color.primary.opacity(0.04) : Color.clear)
         .onHover { hovering in
             hoveredEntryId = hovering ? entry.id : (hoveredEntryId == entry.id ? nil : hoveredEntryId)
-        }
-    }
-
-    private func entryEditor(_ entry: TimeEntry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if !entry.appsSummary.isEmpty {
-                Label(entry.appsSummary, systemImage: "macwindow")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            }
-
-            Picker("分类", selection: Binding(
-                get: { entry.category },
-                set: { newCat in
-                    var copy = entry
-                    copy.category = newCat
-                    store.updateEntry(copy)
-                }
-            )) {
-                ForEach(TaskCategory.allCases) { cat in
-                    Text(cat.shortLabel).tag(cat)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.small)
-
-            HStack(spacing: 5) {
-                ForEach(EntryOutcome.allCases) { outcome in
-                    Button(outcome.rawValue) {
-                        var copy = entry
-                        copy.outcome = (entry.outcome == outcome) ? nil : outcome
-                        store.updateEntry(copy)
-                    }
-                    .buttonStyle(.bordered)
-                    .tint(entry.outcome == outcome ? .accentColor : .secondary)
-                    .controlSize(.mini)
-                }
-
-                Spacer()
-
-                Button("续做") {
-                    store.startTask(title: entry.title, category: entry.category)
-                    editingEntryId = nil
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .foregroundStyle(Color.accentColor)
-
-                Button("删除", role: .destructive) {
-                    store.deleteEntry(entry)
-                    editingEntryId = nil
-                }
-                .buttonStyle(.borderless)
-                .font(.caption)
-                .foregroundStyle(.red)
-            }
         }
     }
 
@@ -572,29 +556,33 @@ struct PopoverView: View {
 
                 Picker("", selection: $backfillCategory) {
                     ForEach(TaskCategory.allCases) { cat in
-                        Text(cat.shortLabel).tag(cat)
+                        Text(cat.shortName(isEn: isEn)).tag(cat)
                     }
                 }
                 .pickerStyle(.menu)
                 .labelsHidden()
                 .controlSize(.small)
-                .frame(width: 82)
+                .frame(width: 86)
             }
 
             HStack(spacing: 6) {
-                TextField("补录事项（留空用分类默认名）", text: $backfillTitle)
+                TextField(l10n.backfillPlaceholder, text: $backfillTitle)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.small)
                     .onSubmit { saveBackfill() }
 
-                Button("保存") {
+                Button {
                     saveBackfill()
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.caption.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
+                .help(l10n.save)
             }
 
-            TextField("备注（可选）", text: $backfillNote)
+            TextField(l10n.notePlaceholder, text: $backfillNote)
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
                 .onSubmit { saveBackfill() }
@@ -614,16 +602,16 @@ struct PopoverView: View {
             outcome: .done,
             note: backfillNote
         )
-        store.showToast("已补录一条记录")
+        store.showToast(l10n.toastBackfillSaved)
         showBackfillForm = false
     }
 
     // MARK: - Settings View
 
     private var settingsView: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 13) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Markdown 日志文件夹")
+                Text(l10n.logFolderTitle)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                 Text(store.logDirectoryPath)
@@ -633,8 +621,8 @@ struct PopoverView: View {
                     .foregroundStyle(.primary)
 
                 HStack(spacing: 8) {
-                    Button("更换文件夹…") { store.chooseLogDirectory() }
-                    Button("在 Finder 打开") { store.openLogDirectoryInFinder() }
+                    Button(l10n.changeFolder) { store.chooseLogDirectory() }
+                    Button(l10n.revealInFinder) { store.openLogDirectoryInFinder() }
                 }
                 .controlSize(.small)
             }
@@ -642,12 +630,12 @@ struct PopoverView: View {
             Divider()
 
             HStack {
-                Text("全局呼出快捷键")
+                Text(l10n.languageLabel)
                     .font(.callout)
                 Spacer()
-                Picker("", selection: $store.hotkeyPreset) {
-                    ForEach(HotkeyPreset.allCases) { preset in
-                        Text(preset.rawValue).tag(preset)
+                Picker("", selection: $store.appLanguage) {
+                    ForEach(AppLanguage.allCases) { lang in
+                        Text(lang.displayName(englishUI: isEn)).tag(lang)
                     }
                 }
                 .pickerStyle(.menu)
@@ -655,30 +643,44 @@ struct PopoverView: View {
                 .frame(width: 120)
             }
 
-            VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(l10n.globalShortcut)
+                    .font(.callout)
+                Spacer()
+                Picker("", selection: $store.hotkeyPreset) {
+                    ForEach(HotkeyPreset.allCases) { preset in
+                        Text(preset.displayName(isEn: isEn)).tag(preset)
+                    }
+                }
+                .pickerStyle(.menu)
+                .labelsHidden()
+                .frame(width: 120)
+            }
+
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text("离开电脑自动补录")
+                    Text(l10n.idleReminder)
                         .font(.callout)
                     Spacer()
                     Picker("", selection: $store.idleThresholdMinutes) {
-                        Text("关闭").tag(0)
-                        Text("3 分钟").tag(3)
-                        Text("5 分钟").tag(5)
-                        Text("10 分钟").tag(10)
+                        Text(l10n.off).tag(0)
+                        Text(l10n.minutesOption(3)).tag(3)
+                        Text(l10n.minutesOption(5)).tag(5)
+                        Text(l10n.minutesOption(10)).tag(10)
                     }
                     .pickerStyle(.menu)
                     .labelsHidden()
                     .frame(width: 120)
                 }
-                Text("超过设定时间未操作键鼠，回来后会在面板顶部轻提示归类。")
+                Text(l10n.idleReminderDesc)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 4) {
-                Toggle("记录前台应用使用", isOn: $store.trackAppUsage)
+                Toggle(l10n.trackAppUsageTitle, isOn: $store.trackAppUsage)
                     .font(.callout)
-                Text("仅统计 App 名称，不读取窗口标题或网页；任务行尾附前 3 个 App，文末自动汇总全天应用时长。")
+                Text(l10n.trackAppUsageDesc)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -692,11 +694,123 @@ struct PopoverView: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                 Spacer()
-                Button("退出 Tempo") { onQuit() }
+                Button(l10n.quitTempo) { onQuit() }
                     .controlSize(.small)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+private struct EntryEditorView: View {
+    let entry: TimeEntry
+    let isEn: Bool
+    let l10n: L10n
+    let onUpdate: (TimeEntry) -> Void
+    let onResume: () -> Void
+    let onDelete: () -> Void
+
+    @State private var title: String
+    @State private var note: String
+
+    init(
+        entry: TimeEntry,
+        isEn: Bool,
+        l10n: L10n,
+        onUpdate: @escaping (TimeEntry) -> Void,
+        onResume: @escaping () -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        self.entry = entry
+        self.isEn = isEn
+        self.l10n = l10n
+        self.onUpdate = onUpdate
+        self.onResume = onResume
+        self.onDelete = onDelete
+        self._title = State(initialValue: entry.title)
+        self._note = State(initialValue: entry.note)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !entry.appsSummary.isEmpty {
+                Label(entry.appsSummary, systemImage: "macwindow")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+
+            TextField(l10n.taskTitlePlaceholder, text: $title)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .onChange(of: title) { newVal in
+                    guard newVal != entry.title else { return }
+                    var copy = entry
+                    copy.title = newVal
+                    onUpdate(copy)
+                }
+
+            TextField(l10n.notePlaceholder, text: $note)
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .onChange(of: note) { newVal in
+                    guard newVal != entry.note else { return }
+                    var copy = entry
+                    copy.note = newVal
+                    onUpdate(copy)
+                }
+
+            Picker("", selection: Binding(
+                get: { entry.category },
+                set: { newCat in
+                    var copy = entry
+                    copy.category = newCat
+                    onUpdate(copy)
+                }
+            )) {
+                ForEach(TaskCategory.allCases) { cat in
+                    Text(cat.shortName(isEn: isEn)).tag(cat)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .controlSize(.small)
+
+            HStack(spacing: 5) {
+                ForEach(EntryOutcome.allCases) { outcome in
+                    Button(outcome.displayName(isEn: isEn)) {
+                        var copy = entry
+                        copy.outcome = (entry.outcome == outcome) ? nil : outcome
+                        onUpdate(copy)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(entry.outcome == outcome ? .accentColor : .secondary)
+                    .controlSize(.mini)
+                }
+
+                Spacer()
+
+                Button {
+                    onResume()
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .help(l10n.resumeHelp)
+
+                Button(role: .destructive) {
+                    onDelete()
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.caption)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.red)
+                .help(l10n.deleteHelp)
+            }
+        }
     }
 }

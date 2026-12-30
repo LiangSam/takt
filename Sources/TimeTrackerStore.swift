@@ -26,6 +26,15 @@ final class TimeTrackerStore: ObservableObject {
             UserDefaults.standard.set(trackAppUsage, forKey: Keys.trackAppUsage)
         }
     }
+    @Published var appLanguage: AppLanguage {
+        didSet {
+            UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage)
+            onStatusDisplayChanged?()
+        }
+    }
+
+    var isEnglish: Bool { appLanguage.isEnglish }
+    var l10n: L10n { L10n(isEn: isEnglish) }
 
     var onHotkeyPresetChanged: ((HotkeyPreset) -> Void)?
     var onStatusDisplayChanged: (() -> Void)?
@@ -45,6 +54,7 @@ final class TimeTrackerStore: ObservableObject {
         static let idleThresholdMinutes = "tempo.idleThresholdMinutes"
         static let hotkeyPreset = "tempo.hotkeyPreset"
         static let trackAppUsage = "tempo.trackAppUsage"
+        static let appLanguage = "tempo.appLanguage"
     }
 
     init() {
@@ -63,6 +73,9 @@ final class TimeTrackerStore: ObservableObject {
         } else {
             self.trackAppUsage = UserDefaults.standard.bool(forKey: Keys.trackAppUsage)
         }
+
+        let savedLang = UserDefaults.standard.string(forKey: Keys.appLanguage) ?? AppLanguage.system.rawValue
+        self.appLanguage = AppLanguage(rawValue: savedLang) ?? .system
 
         ensureLogDirectoryExists()
         loadTodayEntries()
@@ -178,7 +191,7 @@ final class TimeTrackerStore: ObservableObject {
 
     func startTask(title: String, category: TaskCategory, previousOutcome: EntryOutcome? = nil, previousNote: String = "") {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalTitle = trimmed.isEmpty ? category.defaultTitle : trimmed
+        let finalTitle = trimmed.isEmpty ? category.defaultTitle(isEn: isEnglish) : trimmed
         let current = Date()
 
         // Commit previous active session if any
@@ -213,7 +226,7 @@ final class TimeTrackerStore: ObservableObject {
         let splitSeconds = TimeInterval(minutes * 60)
         let elapsed = current.timeIntervalSince(session.start)
         guard elapsed > 60 else {
-            showToast("当前计时不足 1 分钟，无法切分")
+            showToast(l10n.toastTooShortToSplit)
             return
         }
 
@@ -234,14 +247,14 @@ final class TimeTrackerStore: ObservableObject {
         }
 
         // 2. Save the recent split segment
-        let splitTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? newCategory.defaultTitle
+        let splitTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? newCategory.defaultTitle(isEn: isEnglish)
         let splitEntry = TimeEntry(
             start: splitPoint,
             end: current,
             category: newCategory,
             title: splitTitle,
             outcome: nil,
-            note: "事后切分"
+            note: l10n.noteSplit
         )
         entries.append(splitEntry)
         saveTodayEntries()
@@ -249,10 +262,10 @@ final class TimeTrackerStore: ObservableObject {
         // 3. Resume original task or stop
         if resumeOriginal {
             activeSession = ActiveSession(start: current, category: session.category, title: session.title)
-            showToast("已将最近 \(minutes)m 划为「\(newCategory.shortLabel)」，原任务继续")
+            showToast(l10n.toastSplit(mins: minutes, label: newCategory.shortName(isEn: isEnglish), resumed: true))
         } else {
             activeSession = nil
-            showToast("已将最近 \(minutes)m 划为「\(newCategory.shortLabel)」")
+            showToast(l10n.toastSplit(mins: minutes, label: newCategory.shortName(isEn: isEnglish), resumed: false))
         }
         now = current
         onStatusDisplayChanged?()
@@ -265,7 +278,7 @@ final class TimeTrackerStore: ObservableObject {
 
         guard let targetCategory = category else {
             // Keep as original task (ignore idle)
-            showToast("已保留为原任务")
+            showToast(l10n.toastKeptOriginal)
             onStatusDisplayChanged?()
             return
         }
@@ -291,9 +304,9 @@ final class TimeTrackerStore: ObservableObject {
             start: prompt.idleStart,
             end: prompt.idleEnd,
             category: targetCategory,
-            title: targetCategory.defaultTitle,
+            title: targetCategory.defaultTitle(isEn: isEnglish),
             outcome: nil,
-            note: "离开自动补录"
+            note: l10n.noteIdleAuto
         )
         entries.append(away)
         saveTodayEntries()
@@ -303,7 +316,7 @@ final class TimeTrackerStore: ObservableObject {
             activeSession = ActiveSession(start: prompt.idleEnd, category: session.category, title: session.title)
         }
         now = current
-        showToast("已将离开的 \(prompt.durationMinutes)m 记为「\(targetCategory.shortLabel)」")
+        showToast(l10n.toastIdleLogged(mins: prompt.durationMinutes, label: targetCategory.shortName(isEn: isEnglish)))
         onStatusDisplayChanged?()
     }
 
@@ -340,11 +353,11 @@ final class TimeTrackerStore: ObservableObject {
             start: gap.start,
             end: gap.end,
             category: category,
-            title: category.defaultTitle,
+            title: category.defaultTitle(isEn: isEnglish),
             outcome: .done,
-            note: "补录"
+            note: l10n.noteBackfill
         )
-        showToast("已补记 \(gap.minutes)m「\(category.shortLabel)」")
+        showToast(l10n.toastGapFilled(mins: gap.minutes, label: category.shortName(isEn: isEnglish)))
     }
 
     func ignoreRecentGap() {
@@ -356,7 +369,7 @@ final class TimeTrackerStore: ObservableObject {
     func addManualEntry(start: Date, end: Date, category: TaskCategory, title: String, outcome: EntryOutcome? = .done, note: String = "") {
         let validEnd = end > start ? end : start.addingTimeInterval(60)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalTitle = trimmed.isEmpty ? category.defaultTitle : trimmed
+        let finalTitle = trimmed.isEmpty ? category.defaultTitle(isEn: isEnglish) : trimmed
         let entry = TimeEntry(
             start: start,
             end: validEnd,
@@ -450,7 +463,7 @@ final class TimeTrackerStore: ObservableObject {
         panel.canChooseDirectories = true
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = "选择日志文件夹"
+        panel.prompt = l10n.chooseFolderPrompt
         panel.directoryURL = URL(fileURLWithPath: logDirectoryPath, isDirectory: true)
 
         NSApp.activate(ignoringOtherApps: true)
@@ -459,7 +472,7 @@ final class TimeTrackerStore: ObservableObject {
             UserDefaults.standard.set(logDirectoryPath, forKey: Keys.logDirectoryPath)
             ensureLogDirectoryExists()
             loadTodayEntries()
-            showToast("日志目录已更新")
+            showToast(l10n.toastFolderUpdated)
         }
     }
 
@@ -500,7 +513,7 @@ final class TimeTrackerStore: ObservableObject {
     private func saveEntries(_ list: [TimeEntry], appUsageSeconds: [String: Int], forDayString dayStr: String) {
         ensureLogDirectoryExists()
         let day = DateFormatting.dayFormatter.date(from: dayStr) ?? Date()
-        let content = MarkdownLogCodec.serialize(day: day, entries: list, appUsageSeconds: appUsageSeconds)
+        let content = MarkdownLogCodec.serialize(day: day, entries: list, appUsageSeconds: appUsageSeconds, isEn: isEnglish)
         let url = fileURL(forDayString: dayStr)
         try? content.write(to: url, atomically: true, encoding: .utf8)
     }

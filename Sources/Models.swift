@@ -20,6 +20,39 @@ enum TaskCategory: String, CaseIterable, Codable, Identifiable {
         }
     }
 
+    func displayName(isEn: Bool) -> String {
+        guard isEn else { return rawValue }
+        switch self {
+        case .must: return "Must Do"
+        case .want: return "Want To"
+        case .interrupt: return "Interrupt"
+        case .chores: return "Chores"
+        case .rest: return "Rest"
+        }
+    }
+
+    func shortName(isEn: Bool) -> String {
+        guard isEn else { return shortLabel }
+        switch self {
+        case .must: return "Must"
+        case .want: return "Want"
+        case .interrupt: return "Chat"
+        case .chores: return "Chores"
+        case .rest: return "Rest"
+        }
+    }
+
+    func defaultTitle(isEn: Bool) -> String {
+        guard isEn else { return defaultTitle }
+        switch self {
+        case .must: return "Deep work"
+        case .want: return "Reward time"
+        case .interrupt: return "Chat / Interrupt"
+        case .chores: return "Chores"
+        case .rest: return "Rest / Break"
+        }
+    }
+
     var color: Color {
         switch self {
         case .must: return Color(red: 0.90, green: 0.30, blue: 0.24)
@@ -52,12 +85,21 @@ enum TaskCategory: String, CaseIterable, Codable, Identifiable {
 
     static func from(raw: String) -> TaskCategory {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let exact = TaskCategory.allCases.first(where: { $0.rawValue == trimmed || $0.shortLabel == trimmed }) {
+        let lower = trimmed.lowercased()
+        if let exact = TaskCategory.allCases.first(where: {
+            $0.rawValue == trimmed ||
+            $0.shortLabel == trimmed ||
+            $0.displayName(isEn: true).lowercased() == lower ||
+            $0.shortName(isEn: true).lowercased() == lower
+        }) {
             return exact
         }
-        switch trimmed {
-        case "沟通/打断", "沟通", "打断": return .interrupt
-        case "休息/摸鱼", "休息/走神", "休息", "摸鱼": return .rest
+        switch lower {
+        case "沟通/打断", "沟通", "打断", "comms", "chat", "interrupt": return .interrupt
+        case "休息/摸鱼", "休息/走神", "休息", "摸鱼", "break", "rest": return .rest
+        case "must", "must do": return .must
+        case "want", "want to", "reward": return .want
+        case "chore", "chores": return .chores
         default: return .must
         }
     }
@@ -73,10 +115,27 @@ enum EntryOutcome: String, CaseIterable, Codable, Identifiable {
 
     var hashTag: String { "#\(rawValue)" }
 
+    func displayName(isEn: Bool) -> String {
+        guard isEn else { return rawValue }
+        switch self {
+        case .done: return "Done"
+        case .stuck: return "Stuck"
+        case .interrupted: return "Interrupted"
+        case .reluctant: return "Avoided"
+        }
+    }
+
+    func hashTag(isEn: Bool) -> String {
+        "#\(displayName(isEn: isEn))"
+    }
+
     static func from(token: String) -> EntryOutcome? {
         let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "#", with: "")
-        return EntryOutcome.allCases.first(where: { $0.rawValue == cleaned })
+        let lower = cleaned.lowercased()
+        return EntryOutcome.allCases.first(where: {
+            $0.rawValue == cleaned || $0.displayName(isEn: true).lowercased() == lower || (lower == "reluctant" && $0 == .reluctant)
+        })
     }
 }
 
@@ -212,7 +271,7 @@ enum MarkdownLogCodec {
         var appUsageSeconds: [String: Int]
     }
 
-    static func serialize(day: Date, entries: [TimeEntry], appUsageSeconds: [String: Int] = [:]) -> String {
+    static func serialize(day: Date, entries: [TimeEntry], appUsageSeconds: [String: Int] = [:], isEn: Bool = false) -> String {
         let dayStr = DateFormatting.dayString(for: day)
         var lines: [String] = ["# \(dayStr)", ""]
         let sorted = entries.sorted { $0.start < $1.start }
@@ -236,11 +295,11 @@ enum MarkdownLogCodec {
 
             var parts: [String] = [
                 "- \(startStr)–\(endStr) (\(mins)m)",
-                entry.category.rawValue,
-                safeTitle.isEmpty ? entry.category.defaultTitle : safeTitle
+                entry.category.displayName(isEn: isEn),
+                safeTitle.isEmpty ? entry.category.defaultTitle(isEn: isEn) : safeTitle
             ]
             if let outcome = entry.outcome {
-                parts.append(outcome.hashTag)
+                parts.append(outcome.hashTag(isEn: isEn))
             }
             if !safeNote.isEmpty {
                 parts.append(safeNote)
@@ -256,7 +315,7 @@ enum MarkdownLogCodec {
             .sorted { $0.value > $1.value }
         if !significantApps.isEmpty {
             lines.append("")
-            lines.append("## 应用使用")
+            lines.append(isEn ? "## App Usage" : "## 应用使用")
             for (appName, secs) in significantApps {
                 let mins = max(1, Int(round(Double(secs) / 60.0)))
                 lines.append("- \(appName): \(DurationFormat.minutes(mins))")
@@ -277,7 +336,7 @@ enum MarkdownLogCodec {
         for rawLine in content.components(separatedBy: .newlines) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             if line.hasPrefix("## ") {
-                inAppsSection = (line == "## 应用使用")
+                inAppsSection = (line == "## 应用使用" || line == "## App Usage")
                 continue
             }
             guard line.hasPrefix("- ") else { continue }

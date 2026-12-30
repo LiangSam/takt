@@ -10,6 +10,7 @@ MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
 SOURCES=(
+  "$ROOT_DIR/Sources/Localization.swift"
   "$ROOT_DIR/Sources/Models.swift"
   "$ROOT_DIR/Sources/HotkeyManager.swift"
   "$ROOT_DIR/Sources/TimeTrackerStore.swift"
