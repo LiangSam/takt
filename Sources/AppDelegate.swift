@@ -134,7 +134,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let elapsed = DurationFormat.short(session.elapsedSeconds(at: store.now))
             let truncatedTitle = truncate(session.title, maxChars: 12)
             let hasIdle = store.pendingIdlePrompt != nil
-            let signature = "active|\(session.category.rawValue)|\(truncatedTitle)|\(elapsed)|\(hasIdle)"
+            let dotColor = store.nsColor(forCategoryId: session.categoryId)
+            let signature = "active|\(session.categoryId)|\(dotColor.description)|\(truncatedTitle)|\(elapsed)|\(hasIdle)"
             guard signature != lastStatusSignature else { return }
             lastStatusSignature = signature
 
@@ -154,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             attr.append(NSAttributedString(
                 string: "● ",
                 attributes: [
-                    .foregroundColor: session.category.nsColor,
+                    .foregroundColor: dotColor,
                     .font: NSFont.systemFont(ofSize: 11)
                 ]
             ))
@@ -168,14 +169,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             button.attributedTitle = attr
         } else {
-            let signature = "idle"
+            let pendingCount = store.autoDraftBlocks.count
+            let signature = "idle|\(pendingCount > 0 ? 1 : 0)"
             guard signature != lastStatusSignature else { return }
             lastStatusSignature = signature
 
-            button.attributedTitle = NSAttributedString(string: "")
             let img = NSImage(systemSymbolName: "timer", accessibilityDescription: "Takt")
             img?.isTemplate = true
             button.image = img
+
+            if pendingCount > 0 {
+                // Subtle dot indicator when there are unclaimed auto-captured blocks waiting
+                button.attributedTitle = NSAttributedString(
+                    string: " •",
+                    attributes: [
+                        .foregroundColor: NSColor.systemOrange,
+                        .font: NSFont.systemFont(ofSize: 10, weight: .bold)
+                    ]
+                )
+            } else {
+                button.attributedTitle = NSAttributedString(string: "")
+            }
         }
     }
 

@@ -1,15 +1,23 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import ServiceManagement
+import SwiftUI
 
 @MainActor
 final class TimeTrackerStore: ObservableObject {
+    @Published var categories: [CategoryItem] = []
+    @Published var selectedDate: Date = Calendar.current.startOfDay(for: Date())
     @Published var entries: [TimeEntry] = []
     @Published var activeSession: ActiveSession?
     @Published var pendingIdlePrompt: PendingIdlePrompt?
+    @Published var autoDraftBlocks: [AutoDraftBlock] = []
+    @Published var ongoingAutoBlock: AutoDraftBlock?
     @Published var now: Date = Date()
     @Published var statusToast: String?
     @Published var logDirectoryPath: String
+    @Published var launchAtLogin: Bool = false
+
     @Published var idleThresholdMinutes: Int {
         didSet {
             UserDefaults.standard.set(idleThresholdMinutes, forKey: Keys.idleThresholdMinutes)
@@ -24,17 +32,19 @@ final class TimeTrackerStore: ObservableObject {
     @Published var trackAppUsage: Bool {
         didSet {
             UserDefaults.standard.set(trackAppUsage, forKey: Keys.trackAppUsage)
+            if !trackAppUsage {
+                ongoingAutoBlock = nil
+            }
         }
     }
     @Published var appLanguage: AppLanguage {
         didSet {
+            let wasEn = oldValue.isEnglish
+            let nowEn = appLanguage.isEnglish
             UserDefaults.standard.set(appLanguage.rawValue, forKey: Keys.appLanguage)
-            onStatusDisplayChanged?()
-        }
-    }
-    @Published var customCategoryNames: [String: String] {
-        didSet {
-            UserDefaults.standard.set(customCategoryNames, forKey: Keys.customCategoryNames)
+            if wasEn != nowEn {
+                syncUntouchedDefaultCategoryNames(fromEn: wasEn, toEn: nowEn)
+            }
             onStatusDisplayChanged?()
         }
     }
@@ -42,44 +52,23 @@ final class TimeTrackerStore: ObservableObject {
     var isEnglish: Bool { appLanguage.isEnglish }
     var l10n: L10n { L10n(isEn: isEnglish) }
 
-    func categoryShortName(_ cat: TaskCategory) -> String {
-        if let custom = customCategoryNames[cat.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
-            return custom
-        }
-        return cat.shortName(isEn: isEnglish)
+    var isViewingToday: Bool {
+        Calendar.current.isDate(selectedDate, inSameDayAs: now)
     }
 
-    func categoryDisplayName(_ cat: TaskCategory) -> String {
-        if let custom = customCategoryNames[cat.rawValue]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
-            return custom
-        }
-        return cat.displayName(isEn: isEnglish)
-    }
-
-    func setCustomCategoryName(_ name: String, for cat: TaskCategory) {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            customCategoryNames.removeValue(forKey: cat.rawValue)
-        } else {
-            customCategoryNames[cat.rawValue] = trimmed
-        }
-    }
-
-    func resetCustomCategoryNames() {
-        customCategoryNames = [:]
+    var selectedDayString: String {
+        DateFormatting.dayString(for: selectedDate)
     }
 
     var onHotkeyPresetChanged: ((HotkeyPreset) -> Void)?
     var onStatusDisplayChanged: (() -> Void)?
 
     private var timer: Timer?
-    private var currentDayString: String = DateFormatting.dayString(for: Date())
+    private var currentTodayString: String = DateFormatting.dayString(for: Date())
     private var idleBeganAt: Date?
-    private var ignoredGapAnchor: Date?
     private var toastTask: DispatchWorkItem?
     private var dailyAppSeconds: [String: Int] = [:]
+    private var viewedDayAppSeconds: [String: Int] = [:]
     private var sessionAppSeconds: [String: Int] = [:]
     private var appFlushTickCounter: Int = 0
     private var dailyAppsDirty: Bool = false
@@ -90,7 +79,10 @@ final class TimeTrackerStore: ObservableObject {
         static let hotkeyPreset = "takt.hotkeyPreset"
         static let trackAppUsage = "takt.trackAppUsage"
         static let appLanguage = "takt.appLanguage"
-        static let customCategoryNames = "takt.customCategoryNames"
+        static let categoriesJSON = "takt.categoriesJSON"
+        static let legacyCustomCategoryNames = "takt.customCategoryNames"
+        static let pendingAutoBlocksJSON = "takt.pendingAutoBlocksJSON"
+        static let pendingAutoBlocksDay = "takt.pendingAutoBlocksDay"
     }
 
     init() {
@@ -113,14 +105,170 @@ final class TimeTrackerStore: ObservableObject {
         let savedLang = UserDefaults.standard.string(forKey: Keys.appLanguage) ?? AppLanguage.system.rawValue
         self.appLanguage = AppLanguage(rawValue: savedLang) ?? .system
 
-        self.customCategoryNames = UserDefaults.standard.dictionary(forKey: Keys.customCategoryNames) as? [String: String] ?? [:]
+        self.categories = Self.loadCategories(isEn: self.appLanguage.isEnglish)
+        self.launchAtLogin = Self.currentLaunchAtLoginState()
 
         ensureLogDirectoryExists()
-        loadTodayEntries()
+        loadSelectedDayEntries()
+        loadPendingAutoBlocks()
         startTicker()
     }
 
-    // MARK: - Ticker & Idle Detection
+    // MARK: - Categories Management
+
+    private static func loadCategories(isEn: Bool) -> [CategoryItem] {
+        if let data = UserDefaults.standard.data(forKey: Keys.categoriesJSON),
+           let decoded = try? JSONDecoder().decode([CategoryItem].self, from: data),
+           !decoded.isEmpty {
+            return decoded
+        }
+        // Smooth migration from v1.0 customCategoryNames if present
+        var defaults = CategoryItem.defaults(isEn: isEn)
+        if let legacyMap = UserDefaults.standard.dictionary(forKey: Keys.legacyCustomCategoryNames) as? [String: String],
+           !legacyMap.isEmpty {
+            let legacyKeyById: [String: String] = [
+                "must": "必须做",
+                "want": "想做",
+                "interrupt": "沟通打断",
+                "chores": "杂务",
+                "rest": "休息摸鱼"
+            ]
+            for i in defaults.indices {
+                if let oldKey = legacyKeyById[defaults[i].id],
+                   let custom = legacyMap[oldKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !custom.isEmpty {
+                    defaults[i].name = custom
+                }
+            }
+        }
+        return defaults
+    }
+
+    private func persistCategories() {
+        if let data = try? JSONEncoder().encode(categories) {
+            UserDefaults.standard.set(data, forKey: Keys.categoriesJSON)
+        }
+        onStatusDisplayChanged?()
+    }
+
+    private func syncUntouchedDefaultCategoryNames(fromEn: Bool, toEn: Bool) {
+        let oldDefaults = CategoryItem.defaults(isEn: fromEn)
+        let newDefaults = CategoryItem.defaults(isEn: toEn)
+        var changed = false
+        for idx in categories.indices {
+            let id = categories[idx].id
+            if let oldDef = oldDefaults.first(where: { $0.id == id }),
+               let newDef = newDefaults.first(where: { $0.id == id }),
+               categories[idx].name == oldDef.name {
+                categories[idx].name = newDef.name
+                changed = true
+            }
+        }
+        if changed {
+            persistCategories()
+        }
+    }
+
+    func category(for id: String) -> CategoryItem? {
+        categories.first(where: { $0.id == id })
+    }
+
+    func color(forCategoryId id: String) -> Color {
+        category(for: id)?.color ?? CategoryColor.gray.color
+    }
+
+    func nsColor(forCategoryId id: String) -> NSColor {
+        category(for: id)?.nsColor ?? CategoryColor.gray.nsColor
+    }
+
+    func displayName(forCategoryId id: String, fallback: String) -> String {
+        category(for: id)?.name ?? fallback
+    }
+
+    func addCategory() {
+        guard categories.count < 6 else { return }
+        let usedColors = Set(categories.map(\.colorKey))
+        let pickColor = CategoryColor.allCases.first(where: { !usedColors.contains($0) }) ?? .amber
+        let item = CategoryItem(
+            id: UUID().uuidString,
+            name: l10n.newCategoryDefault,
+            colorKey: pickColor
+        )
+        categories.append(item)
+        persistCategories()
+    }
+
+    func removeCategory(id: String) {
+        guard categories.count > 1 else { return }
+        categories.removeAll { $0.id == id }
+        persistCategories()
+    }
+
+    func updateCategoryName(id: String, name: String) {
+        guard let idx = categories.firstIndex(where: { $0.id == id }) else { return }
+        categories[idx].name = name
+        persistCategories()
+    }
+
+    func cycleCategoryColor(id: String) {
+        guard let idx = categories.firstIndex(where: { $0.id == id }) else { return }
+        categories[idx].colorKey = categories[idx].colorKey.next
+        persistCategories()
+    }
+
+    func resetCategoriesToDefault() {
+        categories = CategoryItem.defaults(isEn: isEnglish)
+        persistCategories()
+    }
+
+    // MARK: - Launch at Login
+
+    private static func currentLaunchAtLoginState() -> Bool {
+        if #available(macOS 13.0, *) {
+            return SMAppService.mainApp.status == .enabled
+        }
+        return false
+    }
+
+    func setLaunchAtLogin(_ enabled: Bool) {
+        guard #available(macOS 13.0, *) else { return }
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            showToast(l10n.toastLoginItemFailed)
+        }
+    }
+
+    // MARK: - Date Navigation
+
+    func goToPreviousDay() {
+        if let prev = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
+            selectedDate = Calendar.current.startOfDay(for: prev)
+            loadSelectedDayEntries()
+        }
+    }
+
+    func goToNextDay() {
+        guard !isViewingToday else { return }
+        if let next = Calendar.current.date(byAdding: .day, value: 1, to: selectedDate) {
+            let todayStart = Calendar.current.startOfDay(for: now)
+            selectedDate = min(Calendar.current.startOfDay(for: next), todayStart)
+            loadSelectedDayEntries()
+        }
+    }
+
+    func goToToday() {
+        selectedDate = Calendar.current.startOfDay(for: now)
+        loadSelectedDayEntries()
+    }
+
+    // MARK: - Ticker, Auto-Capture Blocks & Idle Detection
 
     private func startTicker() {
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
@@ -137,7 +285,7 @@ final class TimeTrackerStore: ObservableObject {
 
         // Midnight rollover check
         let todayStr = DateFormatting.dayString(for: current)
-        if todayStr != currentDayString {
+        if todayStr != currentTodayString {
             handleMidnightRollover(newDayString: todayStr, at: current)
         }
 
@@ -147,38 +295,68 @@ final class TimeTrackerStore: ObservableObject {
             eventType: anyInputType
         )
 
-        // Foreground app usage tracking (only while user is active, < 60s idle)
-        if trackAppUsage && idleSeconds < 60 {
-            if let appName = NSWorkspace.shared.frontmostApplication?.localizedName,
-               !appName.isEmpty,
-               appName != "Takt" {
-                dailyAppSeconds[appName, default: 0] += 1
-                dailyAppsDirty = true
-                if activeSession != nil {
-                    sessionAppSeconds[appName, default: 0] += 1
+        // Foreground app usage & automatic time-block capture (Plan B)
+        if trackAppUsage {
+            let frontApp = NSWorkspace.shared.frontmostApplication?.localizedName
+            let validApp = (frontApp != nil && !frontApp!.isEmpty && frontApp != "Takt") ? frontApp : nil
+
+            if idleSeconds < 60 {
+                if let appName = validApp {
+                    dailyAppSeconds[appName, default: 0] += 1
+                    dailyAppsDirty = true
+                    if activeSession != nil {
+                        sessionAppSeconds[appName, default: 0] += 1
+                    }
                 }
-            }
-            appFlushTickCounter += 1
-            if appFlushTickCounter >= 60 {
-                appFlushTickCounter = 0
-                if dailyAppsDirty {
-                    saveTodayEntries()
-                    dailyAppsDirty = false
+
+                // Auto-capture active block whenever no manual timer is running
+                if activeSession == nil {
+                    if var block = ongoingAutoBlock {
+                        block.end = current
+                        if let appName = validApp {
+                            block.appSeconds[appName, default: 0] += 1
+                        }
+                        ongoingAutoBlock = block
+
+                        // Split automatically at 35 minutes so blocks stay clean and scannable
+                        if current.timeIntervalSince(block.start) >= 35 * 60 {
+                            finalizeOngoingAutoBlock(minDurationSeconds: 180)
+                        }
+                    } else {
+                        var initialApps: [String: Int] = [:]
+                        if let appName = validApp {
+                            initialApps[appName] = 1
+                        }
+                        ongoingAutoBlock = AutoDraftBlock(start: current, end: current, appSeconds: initialApps)
+                    }
+                }
+
+                appFlushTickCounter += 1
+                if appFlushTickCounter >= 60 {
+                    appFlushTickCounter = 0
+                    if dailyAppsDirty {
+                        saveTodayAppUsage()
+                        dailyAppsDirty = false
+                    }
+                }
+            } else {
+                // If user goes idle for >= 4 minutes (or idleThresholdMinutes), close current auto block
+                let autoCutThreshold = TimeInterval(max(3, idleThresholdMinutes > 0 ? idleThresholdMinutes : 5) * 60)
+                if activeSession == nil, ongoingAutoBlock != nil, idleSeconds >= autoCutThreshold {
+                    finalizeOngoingAutoBlock(minDurationSeconds: 180)
                 }
             }
         }
 
-        // Idle detection (only while a session is active and no pending prompt)
+        // Manual-session idle detection
         if let session = activeSession, pendingIdlePrompt == nil, idleThresholdMinutes > 0 {
             let threshold = TimeInterval(idleThresholdMinutes * 60)
-
             if idleSeconds >= threshold {
                 if idleBeganAt == nil {
                     let estimatedStart = current.addingTimeInterval(-idleSeconds)
                     idleBeganAt = max(session.start, estimatedStart)
                 }
             } else if let began = idleBeganAt {
-                // User returned!
                 let awayDuration = current.timeIntervalSince(began)
                 idleBeganAt = nil
                 if awayDuration >= threshold {
@@ -196,7 +374,22 @@ final class TimeTrackerStore: ObservableObject {
         onStatusDisplayChanged?()
     }
 
+    private func finalizeOngoingAutoBlock(minDurationSeconds: TimeInterval = 180) {
+        guard let block = ongoingAutoBlock else { return }
+        ongoingAutoBlock = nil
+        let duration = block.end.timeIntervalSince(block.start)
+        guard duration >= minDurationSeconds else { return }
+        autoDraftBlocks.append(block)
+        persistPendingAutoBlocks()
+    }
+
     private func handleMidnightRollover(newDayString: String, at now: Date) {
+        let wasViewingOldToday = (DateFormatting.dayString(for: selectedDate) == currentTodayString)
+
+        finalizeOngoingAutoBlock(minDurationSeconds: 180)
+        autoDraftBlocks.removeAll()
+        persistPendingAutoBlocks()
+
         if let session = activeSession {
             let calendar = Calendar.current
             let startOfToday = calendar.startOfDay(for: now)
@@ -205,34 +398,46 @@ final class TimeTrackerStore: ObservableObject {
                 let yesterdayEntry = TimeEntry(
                     start: session.start,
                     end: endOfYesterday,
-                    category: session.category,
+                    categoryId: session.categoryId,
+                    categoryName: session.categoryName,
                     title: session.title,
                     outcome: nil,
                     note: "",
                     appsSummary: AppUsageFormatter.topAppsSummary(sessionAppSeconds)
                 )
-                entries.append(yesterdayEntry)
+                appendEntryToDay(yesterdayEntry, dayString: currentTodayString, overrideAppSeconds: dailyAppSeconds)
                 sessionAppSeconds.removeAll()
             }
-            saveEntries(entries, appUsageSeconds: dailyAppSeconds, forDayString: currentDayString)
-            activeSession = ActiveSession(start: startOfToday, category: session.category, title: session.title)
+            activeSession = ActiveSession(
+                start: startOfToday,
+                categoryId: session.categoryId,
+                categoryName: session.categoryName,
+                title: session.title
+            )
         } else if dailyAppsDirty {
-            saveEntries(entries, appUsageSeconds: dailyAppSeconds, forDayString: currentDayString)
+            saveTodayAppUsage()
         }
+
         dailyAppSeconds.removeAll()
         dailyAppsDirty = false
-        currentDayString = newDayString
-        loadTodayEntries()
+        currentTodayString = newDayString
+
+        if wasViewingOldToday {
+            selectedDate = Calendar.current.startOfDay(for: now)
+        }
+        loadSelectedDayEntries()
     }
 
     // MARK: - Core Actions
 
-    func startTask(title: String, category: TaskCategory, previousOutcome: EntryOutcome? = nil, previousNote: String = "") {
+    func startTask(title: String, category: CategoryItem, previousOutcome: EntryOutcome? = nil, previousNote: String = "") {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalTitle = trimmed.isEmpty ? category.defaultTitle(isEn: isEnglish) : trimmed
+        let finalTitle = trimmed.isEmpty ? category.name : trimmed
         let current = Date()
 
-        // Commit previous active session if any
+        // Preserve any ongoing auto-captured active time >= 3 minutes before starting manual task
+        finalizeOngoingAutoBlock(minDurationSeconds: 180)
+
         if let existing = activeSession {
             commit(session: existing, end: current, outcome: previousOutcome, note: previousNote)
         }
@@ -240,7 +445,12 @@ final class TimeTrackerStore: ObservableObject {
         pendingIdlePrompt = nil
         idleBeganAt = nil
         sessionAppSeconds.removeAll()
-        activeSession = ActiveSession(start: current, category: category, title: finalTitle)
+        activeSession = ActiveSession(
+            start: current,
+            categoryId: category.id,
+            categoryName: category.name,
+            title: finalTitle
+        )
         now = current
         onStatusDisplayChanged?()
     }
@@ -256,9 +466,7 @@ final class TimeTrackerStore: ObservableObject {
         onStatusDisplayChanged?()
     }
 
-    /// Retroactively split the last `minutes` of the currently active session into another category,
-    /// then either resume the original task from now or switch to the new category.
-    func splitRecent(minutes: Int, into newCategory: TaskCategory, title: String? = nil, resumeOriginal: Bool = true) {
+    func splitRecent(minutes: Int, into newCategory: CategoryItem, title: String? = nil, resumeOriginal: Bool = true) {
         guard let session = activeSession else { return }
         let current = Date()
         let splitSeconds = TimeInterval(minutes * 60)
@@ -271,51 +479,52 @@ final class TimeTrackerStore: ObservableObject {
         let actualSplit = min(splitSeconds, elapsed - 30)
         let splitPoint = current.addingTimeInterval(-actualSplit)
 
-        // 1. Save the earlier part of the original session
         if splitPoint.timeIntervalSince(session.start) >= 30 {
             let beforeEntry = TimeEntry(
                 start: session.start,
                 end: splitPoint,
-                category: session.category,
+                categoryId: session.categoryId,
+                categoryName: session.categoryName,
                 title: session.title,
-                outcome: newCategory == .interrupt ? .interrupted : nil,
+                outcome: newCategory.id == "interrupt" ? .interrupted : nil,
                 note: ""
             )
-            entries.append(beforeEntry)
+            appendEntryToDay(beforeEntry, dayString: currentTodayString)
         }
 
-        // 2. Save the recent split segment
-        let splitTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? newCategory.defaultTitle(isEn: isEnglish)
+        let splitTitle = (title?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? newCategory.name
         let splitEntry = TimeEntry(
             start: splitPoint,
             end: current,
-            category: newCategory,
+            categoryId: newCategory.id,
+            categoryName: newCategory.name,
             title: splitTitle,
             outcome: nil,
             note: l10n.noteSplit
         )
-        entries.append(splitEntry)
-        saveTodayEntries()
+        appendEntryToDay(splitEntry, dayString: currentTodayString)
 
-        // 3. Resume original task or stop
         if resumeOriginal {
-            activeSession = ActiveSession(start: current, category: session.category, title: session.title)
-            showToast(l10n.toastSplit(mins: minutes, label: newCategory.shortName(isEn: isEnglish), resumed: true))
+            activeSession = ActiveSession(
+                start: current,
+                categoryId: session.categoryId,
+                categoryName: session.categoryName,
+                title: session.title
+            )
+            showToast(l10n.toastSplit(mins: minutes, label: newCategory.name, resumed: true))
         } else {
             activeSession = nil
-            showToast(l10n.toastSplit(mins: minutes, label: newCategory.shortName(isEn: isEnglish), resumed: false))
+            showToast(l10n.toastSplit(mins: minutes, label: newCategory.name, resumed: false))
         }
         now = current
         onStatusDisplayChanged?()
     }
 
-    /// Resolve the idle away period prompt
-    func resolveIdle(as category: TaskCategory?) {
+    func resolveIdle(as category: CategoryItem?) {
         guard let prompt = pendingIdlePrompt else { return }
         pendingIdlePrompt = nil
 
         guard let targetCategory = category else {
-            // Keep as original task (ignore idle)
             showToast(l10n.toastKeptOriginal)
             onStatusDisplayChanged?()
             return
@@ -324,105 +533,145 @@ final class TimeTrackerStore: ObservableObject {
         let current = Date()
         let session = prompt.interruptedSession
 
-        // 1. Before away
         if prompt.idleStart.timeIntervalSince(session.start) >= 30 {
             let before = TimeEntry(
                 start: session.start,
                 end: prompt.idleStart,
-                category: session.category,
+                categoryId: session.categoryId,
+                categoryName: session.categoryName,
                 title: session.title,
-                outcome: targetCategory == .interrupt ? .interrupted : nil,
+                outcome: targetCategory.id == "interrupt" ? .interrupted : nil,
                 note: ""
             )
-            entries.append(before)
+            appendEntryToDay(before, dayString: currentTodayString)
         }
 
-        // 2. Away segment
         let away = TimeEntry(
             start: prompt.idleStart,
             end: prompt.idleEnd,
-            category: targetCategory,
-            title: targetCategory.defaultTitle(isEn: isEnglish),
+            categoryId: targetCategory.id,
+            categoryName: targetCategory.name,
+            title: targetCategory.name,
             outcome: nil,
             note: l10n.noteIdleAuto
         )
-        entries.append(away)
-        saveTodayEntries()
+        appendEntryToDay(away, dayString: currentTodayString)
 
-        // 3. Continue original task from idleEnd
         if activeSession != nil {
-            activeSession = ActiveSession(start: prompt.idleEnd, category: session.category, title: session.title)
+            activeSession = ActiveSession(
+                start: prompt.idleEnd,
+                categoryId: session.categoryId,
+                categoryName: session.categoryName,
+                title: session.title
+            )
         }
         now = current
-        showToast(l10n.toastIdleLogged(mins: prompt.durationMinutes, label: targetCategory.shortName(isEn: isEnglish)))
+        showToast(l10n.toastIdleLogged(mins: prompt.durationMinutes, label: targetCategory.name))
         onStatusDisplayChanged?()
     }
+
+    // MARK: - Plan B Auto-Captured Block Actions
+
+    /// All claimable auto blocks (completed blocks + currently ongoing block if >= 2 minutes)
+    var visibleAutoBlocks: [(block: AutoDraftBlock, isOngoing: Bool)] {
+        var list: [(AutoDraftBlock, Bool)] = autoDraftBlocks.reversed().map { ($0, false) }
+        if let ongoing = ongoingAutoBlock, ongoing.end.timeIntervalSince(ongoing.start) >= 120 {
+            list.insert((ongoing, true), at: 0)
+        }
+        return list
+    }
+
+    func claimAutoBlock(id: UUID, as category: CategoryItem) {
+        let block: AutoDraftBlock
+        if let ongoing = ongoingAutoBlock, ongoing.id == id {
+            block = ongoing
+            ongoingAutoBlock = nil
+        } else if let idx = autoDraftBlocks.firstIndex(where: { $0.id == id }) {
+            block = autoDraftBlocks.remove(at: idx)
+            persistPendingAutoBlocks()
+        } else {
+            return
+        }
+
+        let suggestedTitle = block.primaryAppName ?? category.name
+        let entry = TimeEntry(
+            start: block.start,
+            end: max(block.end, block.start.addingTimeInterval(60)),
+            categoryId: category.id,
+            categoryName: category.name,
+            title: suggestedTitle,
+            outcome: .done,
+            note: "",
+            appsSummary: block.appsSummary
+        )
+        appendEntryToDay(entry, dayString: currentTodayString)
+        showToast(l10n.toastClaimedAuto(mins: block.durationMinutes, label: category.name))
+    }
+
+    func dismissAutoBlock(id: UUID) {
+        if let ongoing = ongoingAutoBlock, ongoing.id == id {
+            ongoingAutoBlock = nil
+            return
+        }
+        autoDraftBlocks.removeAll { $0.id == id }
+        persistPendingAutoBlocks()
+    }
+
+    // MARK: - Entry CRUD (operates on selectedDate)
 
     func updateEntry(_ updated: TimeEntry) {
         if let idx = entries.firstIndex(where: { $0.id == updated.id }) {
             entries[idx] = updated
             entries.sort { $0.start < $1.start }
-            saveTodayEntries()
+            saveSelectedDayEntries()
         }
     }
 
     func deleteEntry(_ entry: TimeEntry) {
         entries.removeAll { $0.id == entry.id }
-        saveTodayEntries()
+        saveSelectedDayEntries()
     }
 
-    // MARK: - Gap & Manual Backfill
-
-    var recentGap: (start: Date, end: Date, minutes: Int)? {
-        guard activeSession == nil, pendingIdlePrompt == nil else { return nil }
-        guard let lastEnd = entries.map(\.end).max() else { return nil }
-        if let ignored = ignoredGapAnchor, abs(ignored.timeIntervalSince(lastEnd)) < 1 {
-            return nil
+    func addManualEntry(start: Date, end: Date, category: CategoryItem, title: String, outcome: EntryOutcome? = .done, note: String = "") {
+        let calendar = Calendar.current
+        // Anchor start/end onto selectedDate's year/month/day
+        let anchoredStart = anchor(timeFrom: start, ontoDay: selectedDate, calendar: calendar)
+        var anchoredEnd = anchor(timeFrom: end, ontoDay: selectedDate, calendar: calendar)
+        if anchoredEnd <= anchoredStart {
+            anchoredEnd = anchoredStart.addingTimeInterval(60)
         }
-        let gapSeconds = now.timeIntervalSince(lastEnd)
-        guard gapSeconds >= 5 * 60 else { return nil }
-        let mins = Int(round(gapSeconds / 60.0))
-        return (lastEnd, now, mins)
-    }
-
-    func fillRecentGap(as category: TaskCategory) {
-        guard let gap = recentGap else { return }
-        addManualEntry(
-            start: gap.start,
-            end: gap.end,
-            category: category,
-            title: category.defaultTitle(isEn: isEnglish),
-            outcome: .done,
-            note: l10n.noteBackfill
-        )
-        showToast(l10n.toastGapFilled(mins: gap.minutes, label: category.shortName(isEn: isEnglish)))
-    }
-
-    func ignoreRecentGap() {
-        if let lastEnd = entries.map(\.end).max() {
-            ignoredGapAnchor = lastEnd
-        }
-    }
-
-    func addManualEntry(start: Date, end: Date, category: TaskCategory, title: String, outcome: EntryOutcome? = .done, note: String = "") {
-        let validEnd = end > start ? end : start.addingTimeInterval(60)
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalTitle = trimmed.isEmpty ? category.defaultTitle(isEn: isEnglish) : trimmed
+        let finalTitle = trimmed.isEmpty ? category.name : trimmed
+
         let entry = TimeEntry(
-            start: start,
-            end: validEnd,
-            category: category,
+            start: anchoredStart,
+            end: anchoredEnd,
+            categoryId: category.id,
+            categoryName: category.name,
             title: finalTitle,
             outcome: outcome,
             note: note.trimmingCharacters(in: .whitespacesAndNewlines)
         )
         entries.append(entry)
         entries.sort { $0.start < $1.start }
-        ignoredGapAnchor = nil
-        saveTodayEntries()
+        saveSelectedDayEntries()
+    }
+
+    private func anchor(timeFrom time: Date, ontoDay day: Date, calendar: Calendar) -> Date {
+        let d = calendar.dateComponents([.year, .month, .day], from: day)
+        let t = calendar.dateComponents([.hour, .minute], from: time)
+        var merged = DateComponents()
+        merged.year = d.year
+        merged.month = d.month
+        merged.day = d.day
+        merged.hour = t.hour
+        merged.minute = t.minute
+        merged.second = 0
+        return calendar.date(from: merged) ?? time
     }
 
     func flushOnTermination() {
+        finalizeOngoingAutoBlock(minDurationSeconds: 180)
         if let existing = activeSession {
             let current = Date()
             if current.timeIntervalSince(existing.start) >= 30 {
@@ -430,7 +679,7 @@ final class TimeTrackerStore: ObservableObject {
             }
             activeSession = nil
         } else if dailyAppsDirty {
-            saveTodayEntries()
+            saveTodayAppUsage()
             dailyAppsDirty = false
         }
     }
@@ -439,61 +688,75 @@ final class TimeTrackerStore: ObservableObject {
         let elapsed = end.timeIntervalSince(session.start)
         let appsSummary = trackAppUsage ? AppUsageFormatter.topAppsSummary(sessionAppSeconds) : ""
         sessionAppSeconds.removeAll()
-        // Ignore accidental < 15s clicks unless user explicitly tagged an outcome
         guard elapsed >= 15 || outcome != nil else { return }
         let entry = TimeEntry(
             start: session.start,
             end: max(end, session.start.addingTimeInterval(60)),
-            category: session.category,
+            categoryId: session.categoryId,
+            categoryName: session.categoryName,
             title: session.title,
             outcome: outcome,
             note: note,
             appsSummary: appsSummary
         )
-        entries.append(entry)
-        saveTodayEntries()
+        appendEntryToDay(entry, dayString: currentTodayString)
     }
 
-    // MARK: - Derived Stats & Recent Tasks
+    // MARK: - Summary Breakdown (Day / AM / PM)
 
-    var recentUniqueTasks: [(title: String, category: TaskCategory)] {
-        var seen = Set<String>()
-        var result: [(String, TaskCategory)] = []
-        for entry in entries.reversed() {
-            let key = "\(entry.category.rawValue)|\(entry.title)"
-            if let active = activeSession, active.title == entry.title && active.category == entry.category {
-                continue
-            }
-            if !seen.contains(key) {
-                seen.insert(key)
-                result.append((entry.title, entry.category))
-            }
-            if result.count >= 6 { break }
-        }
-        return result
+    struct CategoryStat: Identifiable {
+        var id: String
+        var name: String
+        var color: Color
+        var minutes: Int
     }
 
-    func periodSummary(isMorning: Bool) -> [(TaskCategory, Int)] {
-        var totals: [TaskCategory: Int] = [:]
-        for entry in entries where entry.isMorning == isMorning {
-            totals[entry.category, default: 0] += entry.durationMinutes
-        }
-        if let active = activeSession {
-            let activeHour = Calendar.current.component(.hour, from: active.start)
-            if (activeHour < 12) == isMorning {
-                let mins = active.elapsedMinutes(at: now)
-                if mins > 0 {
-                    totals[active.category, default: 0] += mins
-                }
+    func summaryStats(scope: SummaryScope) -> (totalMinutes: Int, items: [CategoryStat]) {
+        var totalsById: [String: (name: String, mins: Int)] = [:]
+
+        func matchesScope(_ date: Date) -> Bool {
+            let hour = Calendar.current.component(.hour, from: date)
+            switch scope {
+            case .all: return true
+            case .morning: return hour < 12
+            case .afternoon: return hour >= 12
             }
         }
-        return TaskCategory.allCases.compactMap { cat in
-            guard let m = totals[cat], m > 0 else { return nil }
-            return (cat, m)
+
+        for entry in entries where matchesScope(entry.start) {
+            let existing = totalsById[entry.categoryId]?.mins ?? 0
+            let name = displayName(forCategoryId: entry.categoryId, fallback: entry.categoryName)
+            totalsById[entry.categoryId] = (name, existing + entry.durationMinutes)
         }
+
+        if isViewingToday, let active = activeSession, matchesScope(active.start) {
+            let mins = active.elapsedMinutes(at: now)
+            if mins > 0 {
+                let existing = totalsById[active.categoryId]?.mins ?? 0
+                let name = displayName(forCategoryId: active.categoryId, fallback: active.categoryName)
+                totalsById[active.categoryId] = (name, existing + mins)
+            }
+        }
+
+        var ordered: [CategoryStat] = []
+        var consumedIds = Set<String>()
+
+        for cat in categories {
+            if let hit = totalsById[cat.id], hit.mins > 0 {
+                ordered.append(CategoryStat(id: cat.id, name: cat.name, color: cat.color, minutes: hit.mins))
+                consumedIds.insert(cat.id)
+            }
+        }
+        // Any legacy/removed category present in historical entries
+        for (id, info) in totalsById where !consumedIds.contains(id) && info.mins > 0 {
+            ordered.append(CategoryStat(id: id, name: info.name, color: CategoryColor.gray.color, minutes: info.mins))
+        }
+
+        let total = ordered.reduce(0) { $0 + $1.minutes }
+        return (total, ordered)
     }
 
-    // MARK: - Persistence & Directory
+    // MARK: - Persistence & Folder
 
     func chooseLogDirectory() {
         let panel = NSOpenPanel()
@@ -509,7 +772,7 @@ final class TimeTrackerStore: ObservableObject {
             logDirectoryPath = url.path
             UserDefaults.standard.set(logDirectoryPath, forKey: Keys.logDirectoryPath)
             ensureLogDirectoryExists()
-            loadTodayEntries()
+            loadSelectedDayEntries()
             showToast(l10n.toastFolderUpdated)
         }
     }
@@ -517,6 +780,41 @@ final class TimeTrackerStore: ObservableObject {
     func openLogDirectoryInFinder() {
         ensureLogDirectoryExists()
         NSWorkspace.shared.open(URL(fileURLWithPath: logDirectoryPath, isDirectory: true))
+    }
+
+    func copyRecent7DaysMarkdown() {
+        // Ensure today's latest app usage is flushed first
+        if dailyAppsDirty {
+            saveTodayAppUsage()
+            dailyAppsDirty = false
+        }
+
+        let calendar = Calendar.current
+        let today = Date()
+        var chunks: [String] = []
+
+        for offset in stride(from: 6, through: 0, by: -1) {
+            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
+            let dayStr = DateFormatting.dayString(for: date)
+            let url = fileURL(forDayString: dayStr)
+            if let content = try? String(contentsOf: url, encoding: .utf8) {
+                let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    chunks.append(trimmed)
+                }
+            }
+        }
+
+        guard !chunks.isEmpty else {
+            showToast(l10n.toastNoRecentLogs)
+            return
+        }
+
+        let joined = chunks.joined(separator: "\n\n---\n\n")
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(joined, forType: .string)
+        showToast(l10n.toastCopied7Days)
     }
 
     private func ensureLogDirectoryExists() {
@@ -529,23 +827,72 @@ final class TimeTrackerStore: ObservableObject {
             .appendingPathComponent("\(dayStr).md")
     }
 
-    func loadTodayEntries() {
-        let today = Date()
-        currentDayString = DateFormatting.dayString(for: today)
-        let url = fileURL(forDayString: currentDayString)
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+    func loadSelectedDayEntries() {
+        let dayStr = DateFormatting.dayString(for: selectedDate)
+        let url = fileURL(forDayString: dayStr)
+        if let content = try? String(contentsOf: url, encoding: .utf8) {
+            let parsed = MarkdownLogCodec.parseFull(content: content, day: selectedDate, categories: categories)
+            entries = parsed.entries
+            viewedDayAppSeconds = parsed.appUsageSeconds
+            if dayStr == currentTodayString {
+                dailyAppSeconds = parsed.appUsageSeconds
+            }
+        } else {
             entries = []
-            dailyAppSeconds = [:]
-            return
+            viewedDayAppSeconds = [:]
+            if dayStr == currentTodayString {
+                dailyAppSeconds = [:]
+            }
         }
-        let parsed = MarkdownLogCodec.parseFull(content: content, day: today, customNames: customCategoryNames)
-        entries = parsed.entries
-        dailyAppSeconds = parsed.appUsageSeconds
     }
 
-    private func saveTodayEntries() {
-        saveEntries(entries, appUsageSeconds: dailyAppSeconds, forDayString: currentDayString)
-        dailyAppsDirty = false
+    private func saveSelectedDayEntries() {
+        let dayStr = DateFormatting.dayString(for: selectedDate)
+        let appMap = (dayStr == currentTodayString) ? dailyAppSeconds : viewedDayAppSeconds
+        saveEntries(entries, appUsageSeconds: appMap, forDayString: dayStr)
+        if dayStr == currentTodayString {
+            dailyAppsDirty = false
+        }
+    }
+
+    private func appendEntryToDay(_ entry: TimeEntry, dayString: String, overrideAppSeconds: [String: Int]? = nil) {
+        if dayString == DateFormatting.dayString(for: selectedDate) {
+            entries.append(entry)
+            entries.sort { $0.start < $1.start }
+            let apps = overrideAppSeconds ?? ((dayString == currentTodayString) ? dailyAppSeconds : viewedDayAppSeconds)
+            saveEntries(entries, appUsageSeconds: apps, forDayString: dayString)
+            if dayString == currentTodayString { dailyAppsDirty = false }
+        } else {
+            // Viewing a past day while recording to today: read-append-write target day safely
+            let targetDate = DateFormatting.dayFormatter.date(from: dayString) ?? Date()
+            let url = fileURL(forDayString: dayString)
+            var list: [TimeEntry] = []
+            var apps = overrideAppSeconds ?? dailyAppSeconds
+            if let content = try? String(contentsOf: url, encoding: .utf8) {
+                let parsed = MarkdownLogCodec.parseFull(content: content, day: targetDate, categories: categories)
+                list = parsed.entries
+                if overrideAppSeconds == nil && dayString != currentTodayString {
+                    apps = parsed.appUsageSeconds
+                }
+            }
+            list.append(entry)
+            list.sort { $0.start < $1.start }
+            saveEntries(list, appUsageSeconds: apps, forDayString: dayString)
+        }
+    }
+
+    private func saveTodayAppUsage() {
+        if DateFormatting.dayString(for: selectedDate) == currentTodayString {
+            saveEntries(entries, appUsageSeconds: dailyAppSeconds, forDayString: currentTodayString)
+        } else {
+            let todayDate = DateFormatting.dayFormatter.date(from: currentTodayString) ?? Date()
+            let url = fileURL(forDayString: currentTodayString)
+            var list: [TimeEntry] = []
+            if let content = try? String(contentsOf: url, encoding: .utf8) {
+                list = MarkdownLogCodec.parseFull(content: content, day: todayDate, categories: categories).entries
+            }
+            saveEntries(list, appUsageSeconds: dailyAppSeconds, forDayString: currentTodayString)
+        }
     }
 
     private func saveEntries(_ list: [TimeEntry], appUsageSeconds: [String: Int], forDayString dayStr: String) {
@@ -556,79 +903,28 @@ final class TimeTrackerStore: ObservableObject {
             entries: list,
             appUsageSeconds: appUsageSeconds,
             isEn: isEnglish,
-            customNames: customCategoryNames
+            categories: categories
         )
         let url = fileURL(forDayString: dayStr)
         try? content.write(to: url, atomically: true, encoding: .utf8)
     }
 
-    // MARK: - AI Export
-
-    func copyTodayForAI() {
-        let today = Date()
-        var list = entries
-        if let active = activeSession, active.elapsedSeconds(at: now) >= 60 {
-            list.append(TimeEntry(
-                start: active.start,
-                end: now,
-                category: active.category,
-                title: active.title,
-                outcome: nil,
-                note: "进行中"
-            ))
+    private func loadPendingAutoBlocks() {
+        let savedDay = UserDefaults.standard.string(forKey: Keys.pendingAutoBlocksDay)
+        guard savedDay == currentTodayString,
+              let data = UserDefaults.standard.data(forKey: Keys.pendingAutoBlocksJSON),
+              let decoded = try? JSONDecoder().decode([AutoDraftBlock].self, from: data) else {
+            autoDraftBlocks = []
+            return
         }
-        let report = AIExportBuilder.buildReport(
-            title: "今日 \(DateFormatting.dayString(for: today))",
-            dayEntries: [(today, list)]
-        )
-        copyToPasteboard(report)
-        showToast("已复制今日诊断包，直接粘贴给 AI")
+        autoDraftBlocks = decoded
     }
 
-    func copyWeekForAI() {
-        let calendar = Calendar.current
-        let today = Date()
-        var collected: [(Date, [TimeEntry])] = []
-
-        for offset in stride(from: 6, through: 0, by: -1) {
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { continue }
-            let dayStr = DateFormatting.dayString(for: date)
-            if dayStr == currentDayString {
-                var list = entries
-                if let active = activeSession, active.elapsedSeconds(at: now) >= 60 {
-                    list.append(TimeEntry(
-                        start: active.start,
-                        end: now,
-                        category: active.category,
-                        title: active.title,
-                        outcome: nil,
-                        note: "进行中"
-                    ))
-                }
-                collected.append((date, list))
-            } else {
-                let url = fileURL(forDayString: dayStr)
-                if let content = try? String(contentsOf: url, encoding: .utf8) {
-                    let parsed = MarkdownLogCodec.parse(content: content, day: date)
-                    collected.append((date, parsed))
-                }
-            }
+    private func persistPendingAutoBlocks() {
+        UserDefaults.standard.set(currentTodayString, forKey: Keys.pendingAutoBlocksDay)
+        if let data = try? JSONEncoder().encode(autoDraftBlocks) {
+            UserDefaults.standard.set(data, forKey: Keys.pendingAutoBlocksJSON)
         }
-
-        let startStr = collected.first.map { DateFormatting.dayString(for: $0.0) } ?? ""
-        let endStr = DateFormatting.dayString(for: today)
-        let report = AIExportBuilder.buildReport(
-            title: "近 7 天 (\(startStr) ~ \(endStr))",
-            dayEntries: collected
-        )
-        copyToPasteboard(report)
-        showToast("已复制近 7 天诊断包，直接粘贴给 AI")
-    }
-
-    private func copyToPasteboard(_ text: String) {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        pb.setString(text, forType: .string)
     }
 
     func showToast(_ message: String) {
